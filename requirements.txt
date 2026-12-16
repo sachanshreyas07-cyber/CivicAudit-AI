@@ -1,0 +1,9 @@
+pandas
+numpy
+scipy
+scikit-learn
+streamlit
+plotly
+folium
+streamlit-folium
+pytest
