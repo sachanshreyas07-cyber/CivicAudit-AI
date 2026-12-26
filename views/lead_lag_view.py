@@ -18,6 +18,7 @@ from components.charts import (
     render_chart_or_empty,
 )
 from components.demo_data import DEMO_CATEGORIES, DEMO_WARDS
+from components.explain import render_chart_explanation, render_how_calculated
 from components.layout import render_page_header
 from components.placeholders import (
     render_data_table,
@@ -40,6 +41,190 @@ from src.lead_lag import (
     get_weekly_matrix_summary,
     validate_historical_relationship,
 )
+
+
+def _reset_lead_lag_filters() -> None:
+    """Reset Lead-Lag filters to safe defaults."""
+    st.session_state["ll_zone"] = "All Zones"
+    st.session_state["ll_scope"] = "All Wards"
+    st.session_state["ll_max_lag"] = config.LEAD_LAG_MAX_LAG_WEEKS
+    st.session_state["ll_min_corr"] = config.LEAD_LAG_MIN_ABS_CORR
+    st.session_state["ll_heatmap_lag"] = 0
+
+
+def _explain_dual_history(
+    dual_df: pd.DataFrame,
+    primary_cat: str,
+    secondary_cat: str,
+    standardized: bool,
+) -> tuple:
+    """Generate dynamic explanation for Historical Category Comparison chart."""
+    how_it_helps = (
+        "Lets officers compare whether the leading category and following category rise and fall "
+        "around the same periods or follow separate seasonal patterns."
+    )
+    if dual_df is None or dual_df.empty:
+        return (
+            "No overlapping weekly complaint series exist for these filters.",
+            how_it_helps,
+            "Select a wider zone or choose two more active categories.",
+        )
+
+    p_valid = dual_df["Primary"].dropna()
+    s_valid = dual_df["Secondary"].dropna()
+    if p_valid.empty or s_valid.empty:
+        return (
+            "One or both categories have no active data in the selected scope.",
+            how_it_helps,
+            "Broaden location filters to compare both categories.",
+        )
+
+    p_peak_w = str(dual_df.loc[p_valid.idxmax(), "Period"])
+    s_peak_w = str(dual_df.loc[s_valid.idxmax(), "Period"])
+    if standardized:
+        insight = (
+            f"Using standardized trends (for visual shape only), '{primary_cat}' peaked around "
+            f"{p_peak_w} while '{secondary_cat}' peaked around {s_peak_w}."
+        )
+    else:
+        insight = (
+            f"'{primary_cat}' averaged {p_valid.mean():.1f}/week (peak {p_valid.max():.0f} on {p_peak_w}); "
+            f"'{secondary_cat}' averaged {s_valid.mean():.1f}/week (peak {s_valid.max():.0f} on {s_peak_w})."
+        )
+    action = (
+        "Use the Lag Correlation Profile chart beside this one to check whether peaks occur "
+        "with a consistent time gap rather than just visual coincidence."
+    )
+    return insight, how_it_helps, action
+
+
+def _explain_lag_profile(
+    lag_results: pd.DataFrame,
+    best_lag: dict,
+    is_consistent: bool,
+    primary_cat: str,
+    secondary_cat: str,
+) -> tuple:
+    """Generate dynamic explanation for Lag Correlation Profile bar chart."""
+    how_it_helps = (
+        "Tests whether rises in the leading category match rises in the following category "
+        "several weeks later—stronger than same-week overlap (Lag 0w)."
+    )
+    if lag_results is None or lag_results.empty:
+        return (
+            f"Not enough overlapping weeks (needs ≥ {config.LEAD_LAG_MIN_WEEKS}) to test lag correlations.",
+            how_it_helps,
+            "No delayed-coordination action can be recommended without sufficient weekly history.",
+        )
+
+    lag_w = best_lag.get("lag_weeks")
+    peak_r = best_lag.get("peak_correlation")
+    if lag_w is None or peak_r is None:
+        return (
+            "No eligible positive delayed correlation was found across the tested lag weeks.",
+            how_it_helps,
+            "No early-warning intervention is recommended for this category pair.",
+        )
+
+    unit = "week" if lag_w == 1 else "weeks"
+    if is_consistent:
+        insight = (
+            f"Strongest delayed association is at Lag {lag_w} {unit} (r = {peak_r:.2f}), which "
+            f"held up in later historical weeks and exceeded the matched same-week baseline. Correlation does not prove causation."
+        )
+        action = (
+            f"Consider testing preventive coordination: when '{primary_cat}' spikes, inspect "
+            f"'{secondary_cat}' risk areas over the next {lag_w} {unit}."
+        )
+    elif peak_r < 0:
+        insight = (
+            f"Observed peak at Lag {lag_w} {unit} is negative (r = {peak_r:.2f}), meaning higher "
+            f"'{primary_cat}' tended to coincide with lower '{secondary_cat}'."
+        )
+        action = (
+            "No preventive early-warning action is recommended from a negative or unvalidated link."
+        )
+    else:
+        insight = (
+            f"Peak exploratory correlation is at Lag {lag_w} {unit} (r = {peak_r:.2f}), but it "
+            "did not pass all consistency checks against same-week overlap and validation splits."
+        )
+        action = (
+            "Treat this strictly as exploratory. Do not reallocate teams based only on this correlation."
+        )
+    return insight, how_it_helps, action
+
+
+def _explain_lag_aligned(aligned_df: pd.DataFrame, primary_cat: str, secondary_cat: str, lag_w, peak_r, is_consistent: bool) -> tuple:
+    """Generate dynamic explanation for Lag-Aligned Comparison chart."""
+    how_it_helps = (
+        "Shifts the leading category forward by the selected lag so officers can visually check "
+        "whether peaks actually line up or only match in a few isolated spikes."
+    )
+    if aligned_df is None or aligned_df.empty or lag_w is None:
+        return (
+            "No eligible delayed alignment is available for the selected filters.",
+            how_it_helps,
+            "No visual alignment check can be performed without an eligible lag.",
+        )
+
+    label = "historically consistent" if is_consistent else "exploratory (unvalidated)"
+    insight = (
+        f"'{primary_cat}' is shifted forward by +{lag_w} week(s) against '{secondary_cat}' "
+        f"(r = {peak_r:.2f}; {label})."
+    )
+    action = (
+        "Verify whether peaks line up across multiple years—not just a single spike—before coordinating teams."
+    )
+    return insight, how_it_helps, action
+
+
+def _explain_corr_heatmap(corr_matrix: pd.DataFrame, heatmap_lag: int) -> tuple:
+    """Generate dynamic explanation for Cross-Category Correlation Heatmap."""
+    how_it_helps = (
+        "Scans the top 10 active categories at once so officers can spot pairs worth testing "
+        "closely. Dark blue means positive association; dark red means negative; white means near zero."
+    )
+    if corr_matrix is None or corr_matrix.empty:
+        return (
+            "Not enough active categories or valid weeks to build a correlation matrix.",
+            how_it_helps,
+            "Broaden location filters to compare multiple categories.",
+        )
+
+    # Find strongest off-diagonal cell so we don't highlight category vs itself at lag 0
+    best_abs = -1.0
+    best_row = ""
+    best_col = ""
+    best_val = 0.0
+    for r_name in corr_matrix.index:
+        for c_name in corr_matrix.columns:
+            if heatmap_lag == 0 and str(r_name) == str(c_name):
+                continue
+            val = corr_matrix.loc[r_name, c_name]
+            if pd.notna(val) and abs(float(val)) > best_abs:
+                best_abs = abs(float(val))
+                best_row = str(r_name)
+                best_col = str(c_name)
+                best_val = float(val)
+
+    if best_abs < 0:
+        return (
+            f"All off-diagonal category correlations at Lag {heatmap_lag}w are unavailable.",
+            how_it_helps,
+            "Try selecting 'All Zones' or a smaller lag.",
+        )
+
+    direction = "positive" if best_val >= 0 else "negative"
+    insight = (
+        f"At Lag {heatmap_lag}w, the strongest off-diagonal association is '{best_row}' → "
+        f"'{best_col}' (r = {best_val:+.2f}, {direction}). Remember: correlation does not prove causation."
+    )
+    action = (
+        f"Select '{best_row}' as Primary and '{best_col}' as Secondary above to check whether "
+        "this pair beats same-week overlap and holds up in validation."
+    )
+    return insight, how_it_helps, action
 
 
 def _format_raw_p_value(p_value) -> str:
@@ -567,7 +752,7 @@ def render(df=None) -> None:
     # 1. Page title and short description
     render_page_header(
         spec.title,
-        spec.subtitle,
+        "Helps departments test whether a rise in one complaint category tends to precede another by a few weeks (historical correlation only, not causation).",
         status_tag=tag_label,
         module_num=spec.module_num,
         icon_key=spec.icon_key,
@@ -603,9 +788,9 @@ def render(df=None) -> None:
         st.warning("At least 2 distinct complaint categories are required for comparison.")
         return
 
-    # 2. Zone, Ward, Primary and Secondary category selectors
+    # 2. Zone, Ward, Primary and Secondary category selectors + Reset
     with st.container(border=True):
-        c0, c1, c2, c3 = st.columns([0.95, 0.95, 1.1, 1.1], gap="medium")
+        c0, c1, c2, c3, c4 = st.columns([0.9, 0.9, 1.05, 1.05, 0.5], gap="medium")
         with c0:
             zone = st.selectbox("Select Zone", zones, key="ll_zone")
 
@@ -638,6 +823,9 @@ def render(df=None) -> None:
                 index=0,
                 key="ll_secondary",
             )
+        with c4:
+            st.markdown("<div style='height: 1.68rem;'></div>", unsafe_allow_html=True)
+            st.button("Reset", key="ll_reset", on_click=_reset_lead_lag_filters, width="stretch")
 
     # 3. Collapsed Advanced Settings
     with st.expander("Advanced Settings", expanded=False):
@@ -736,7 +924,11 @@ def render(df=None) -> None:
                 dual_warnings = []
                 hist_subtitle = f"Weekly complaints: {primary_cat} vs. {secondary_cat}."
 
-            render_panel_header("Historical Category Comparison", hist_subtitle, tag=badge_label)
+            render_panel_header(
+                f"How do {primary_cat} and {secondary_cat} move over time?",
+                hist_subtitle + " Compare shapes using the checkbox above if one category is much larger.",
+                tag=badge_label,
+            )
             for msg in dual_warnings:
                 st.caption(f"Note: {msg}")
             dual_fig = build_dual_series_chart(
@@ -747,21 +939,27 @@ def render(df=None) -> None:
                 name1=primary_cat,
                 name2=secondary_cat,
                 height=290,
+                x_title="Week Start Date",
+                y_title="Z-score" if compare_standardized else "Weekly Complaints",
             )
             if dual_fig is not None and compare_standardized:
                 dual_fig.update_yaxes(title_text="Z-score (Std Dev)")
-                dual_fig.add_hline(y=0, line_width=1, line_color="#475569")
+                dual_fig.add_hline(y=0, line_width=1, line_color="#94A3B8")
             render_chart_or_empty(
                 dual_fig,
                 empty_title="Historical comparison unavailable",
                 empty_message="No overlapping weekly data for the selected filters.",
             )
+            dh_insight, dh_helps, dh_action = _explain_dual_history(
+                dual_plot_df, primary_cat, secondary_cat, compare_standardized
+            )
+            render_chart_explanation(dh_insight, dh_helps, dh_action)
 
     with col_right:
         with st.container(border=True):
             render_panel_header(
-                "Lag Correlation Profile",
-                f"Same-week (Lag 0w) and delayed correlations (1–{max_lag_weeks}w).",
+                "Can one complaint category provide an early warning for the other?",
+                f"Bar height shows Pearson correlation (r) at same-week (Lag 0w) and delays of 1–{max_lag_weeks} weeks. Higher green bars mean stronger consistent delay.",
                 tag=badge_label,
             )
             lag_chart_df = _build_lag_chart_data(data["lag_results"], best_lag, is_consistent)
@@ -774,7 +972,7 @@ def render(df=None) -> None:
                     "candidate": THEME["risk_low"],
                     "exploratory_peak": THEME["risk_moderate"],
                     "baseline": THEME["text_muted"],
-                    "positive": THEME["accent_muted"],
+                    "positive": THEME["accent"],
                     "negative": THEME["risk_critical"],
                 },
                 height=290,
@@ -783,7 +981,7 @@ def render(df=None) -> None:
                 y_hover_format=".4f",
             )
             if lag_fig is not None:
-                lag_fig.add_hline(y=0, line_width=1, line_color="#475569")
+                lag_fig.add_hline(y=0, line_width=1, line_color="#94A3B8")
 
                 baseline_line_val = best_lag.get("matched_baseline_corr")
                 baseline_line_label = "Matched Baseline"
@@ -815,6 +1013,20 @@ def render(df=None) -> None:
                 lag_fig,
                 empty_title="Lag profile unavailable",
                 empty_message=f"Requires at least {config.LEAD_LAG_MIN_WEEKS} valid weekly pairs.",
+            )
+            lp_insight, lp_helps, lp_action = _explain_lag_profile(
+                data["lag_results"], best_lag, is_consistent, primary_cat, secondary_cat
+            )
+            render_chart_explanation(lp_insight, lp_helps, lp_action)
+            render_how_calculated(
+                [
+                    "A leading category comes earlier in time; a following (lagging) category is measured `k` weeks later.",
+                    "Pearson `r` ranges from `-1` (moves opposite) to `+1` (moves together); `0` means no linear link.",
+                    "Amber dashed line marks same-week overlap (Lag 0w baseline); blue dotted line marks your minimum threshold.",
+                ],
+                limitations=[
+                    "**Correlation does not prove causation.** Shared triggers like monsoon rain can move two categories together.",
+                ],
             )
 
     st.markdown("<div style='height: 0.65rem;'></div>", unsafe_allow_html=True)
@@ -923,7 +1135,7 @@ def render(df=None) -> None:
         render_kpi_row(data["tech_kpis"])
 
         st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
-        st.markdown("#### Lag-Aligned Comparison")
+        st.markdown("#### Do the shifted peaks actually line up week by week?")
         if best_lag["lag_weeks"] is not None:
             lag_w = best_lag["lag_weeks"]
             label_mode = "Historically consistent lag" if is_consistent else "Exploratory peak"
@@ -956,19 +1168,30 @@ def render(df=None) -> None:
             name1=aligned_name_1,
             name2=secondary_cat,
             height=265,
+            x_title="Week Start Date",
+            y_title="Z-score" if compare_standardized else "Weekly Complaints",
         )
         if aligned_fig is not None and compare_standardized:
             aligned_fig.update_yaxes(title_text="Z-score (Std Dev)")
-            aligned_fig.add_hline(y=0, line_width=1, line_color="#475569")
+            aligned_fig.add_hline(y=0, line_width=1, line_color="#94A3B8")
         render_chart_or_empty(
             aligned_fig,
             empty_title="Lag-aligned comparison unavailable",
             empty_message="Not enough eligible positive-lag weeks to align.",
             height_px=190,
         )
+        al_insight, al_helps, al_action = _explain_lag_aligned(
+            aligned_plot_df,
+            primary_cat,
+            secondary_cat,
+            best_lag.get("lag_weeks"),
+            best_lag.get("peak_correlation"),
+            is_consistent,
+        )
+        render_chart_explanation(al_insight, al_helps, al_action)
 
         st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
-        st.markdown("#### Cross-Category Correlation Heatmap")
+        st.markdown("#### Which pairs across the top 10 categories show the strongest link at this lag?")
         lag_options = list(range(0, max_lag_weeks + 1))
         st.selectbox(
             "Heatmap Lag (Weeks)",
@@ -983,13 +1206,15 @@ def render(df=None) -> None:
             zmin=-1.0,
             zmax=1.0,
             diverging=True,
+            x_title="Following (Lag) Category",
+            y_title="Leading Category",
         )
         if hm_fig is not None:
             hm_fig.update_traces(
                 colorscale=[
-                    [0.0, "#EF4444"],
-                    [0.5, "#151D27"],
-                    [1.0, "#38BDF8"],
+                    [0.0, "#DC2626"],
+                    [0.5, "#F8FAFC"],
+                    [1.0, "#2563EB"],
                 ],
                 zmid=0.0,
                 zmin=-1.0,
@@ -999,17 +1224,19 @@ def render(df=None) -> None:
             hm_fig.update_xaxes(
                 title_text="Following (Lag) Category",
                 tickangle=-30,
-                tickfont=dict(size=10, color=THEME["text_secondary"]),
+                tickfont=dict(size=10.5, color=THEME["text_secondary"]),
             )
             hm_fig.update_yaxes(
                 title_text="Leading Category",
-                tickfont=dict(size=10, color=THEME["text_secondary"]),
+                tickfont=dict(size=10.5, color=THEME["text_secondary"]),
             )
         render_chart_or_empty(
             hm_fig,
             empty_title="Correlation heatmap unavailable",
             empty_message="Not enough active categories or valid weeks in this scope.",
         )
+        hm_insight, hm_helps, hm_action = _explain_corr_heatmap(data["corr_matrix"], heatmap_lag)
+        render_chart_explanation(hm_insight, hm_helps, hm_action)
 
         st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
         st.markdown("#### Lag-1 Autocorrelation Screening")

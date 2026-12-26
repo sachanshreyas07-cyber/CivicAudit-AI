@@ -102,7 +102,7 @@ def render_risk_legend(include_unmapped: bool = True) -> None:
         ("Low Risk", SEVERITY_COLORS["low"]),
     ]
     if include_unmapped:
-        items.append(("Pending / Unmapped", "#475569"))
+        items.append(("Pending / Unmapped", "#64748B"))
 
     spans = "".join(
         f'<span class="ca-legend-item">'

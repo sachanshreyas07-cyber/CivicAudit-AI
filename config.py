@@ -79,6 +79,15 @@ RANDOM_SEED: int = 42
 CHRONIC_LOOP_WINDOW_DAYS: int = 30
 CHRONIC_MIN_REPEATS: int = 3
 DEFAULT_UNIT_COST_INR: float = 2500.0
+# Chronic Loop & Waste Estimator (Module 01) parameters
+CHRONIC_DEFAULT_MONTHS: int = 12
+CHRONIC_RECURRING_MIN_DAYS_PER_MONTH: int = 2
+CHRONIC_BURST_DAY_THRESHOLD: int = 5
+CHRONIC_LIMITED_HISTORY_MONTHS: int = 6
+CHRONIC_EXCLUDED_ZONES: tuple[str, ...] = ("unknown",)
+CHRONIC_EXCLUDED_LOCATIONS: tuple[tuple[str, str], ...] = (
+    ("bbmp ho", "non ward"),
+)
 LEAD_LAG_MAX_LAG_DAYS: int = 14
 LEAD_LAG_MAX_LAG_WEEKS: int = 8
 LEAD_LAG_MIN_WEEKS: int = 26
@@ -94,6 +103,104 @@ LEAD_LAG_QUICK_DISCOVERY_CATEGORIES: int = 10
 HOTSPOT_LOOKBACK_DAYS: int = 30
 HOTSPOT_FORECAST_DAYS: int = 7
 
+# Resolution Quality & Remarks Auditor (Module 02) parameters
+RESOLUTION_CLOSED_STATUS: str = "closed"
+RESOLUTION_RESOLVED_STATUS: str = "resolved"
+RESOLUTION_REOPEN_STATUS: str = "reopen"
+RESOLUTION_NEGATIVE_RATING_MAX: float = 2.0
+RESOLUTION_MIN_REMARK_LENGTH: int = 8
+RESOLUTION_DETAILED_REMARK_LENGTH: int = 25
+RESOLUTION_EXCLUDED_ZONES: tuple[str, ...] = ("unknown",)
+RESOLUTION_EXCLUDED_LOCATIONS: tuple[tuple[str, str], ...] = (
+    ("bbmp ho", "non ward"),
+)
+RESOLUTION_MIN_WARD_CLOSED: int = 100
+RESOLUTION_MIN_WARD_RATED_CLOSED: int = 30
+RESOLUTION_MIN_MONTH_RATED_CLOSED: int = 50
+RESOLUTION_WEIGHT_DOC: float = 0.50
+RESOLUTION_WEIGHT_REMARK_RISK: float = 0.30
+RESOLUTION_WEIGHT_DISSATISFACTION: float = 0.20
+RESOLUTION_FALLBACK_WEIGHT_DOC: float = 0.625
+RESOLUTION_FALLBACK_WEIGHT_REMARK_RISK: float = 0.375
+RESOLUTION_GENERIC_PHRASES: tuple[str, ...] = (
+    # Single-word / very short generic phrases
+    "resolved",
+    "done",
+    "ok",
+    "okay",
+    "closed",
+    "close",
+    "na",
+    "n/a",
+    "nil",
+    "nill",
+    "none",
+    "null",
+    "no",
+    "yes",
+    "attended",
+    "attend",
+    "clear",
+    "cleared",
+    "cleaned",
+    "completed",
+    "complete",
+    "rectified",
+    "solved",
+    "fixed",
+    "c",
+    "a",
+    # Common short boilerplate phrases
+    "complaint attended",
+    "complaint cleared",
+    "complaint resolved",
+    "complaint clear",
+    "complaint closed",
+    "issue resolved",
+    "issue closed",
+    "problem solved",
+    "work done",
+    "work completed",
+    "action taken",
+    "clear sir",
+    "ok done",
+    "ok resolved",
+    "attended and resolved",
+    "attended and closed",
+    "cleared and closed",
+    "the complaint has been resolved",
+    # High-frequency typos observed in historical data
+    "atteded",
+    "antended",
+    "resaloved",
+    "cleard",
+    "resloved",
+    "cler",
+    "att",
+    "attendant the complaint",
+    "attend the complent",
+)
+
+# Resource Optimizer (Module 05) parameters
+OPTIMIZER_UNRESOLVED_STATUSES: tuple[str, ...] = (
+    "registered",
+    "reopen",
+    "in progress",
+)
+OPTIMIZER_LONG_TERM_STATUS: str = "long term solution"
+OPTIMIZER_EXCLUDED_LOCATIONS: tuple[tuple[str, str], ...] = (
+    ("bbmp ho", "non ward"),
+)
+OPTIMIZER_DEFAULT_REFERENCE_DATE: str = "2026-12-05"
+OPTIMIZER_INCOMPLETE_CUTOFF_DATE: str = "2026-12-06"
+OPTIMIZER_INFLOW_DAYS: int = 7
+OPTIMIZER_ACTIVITY_DAYS: int = 30
+OPTIMIZER_AGE_CAP_DAYS: int = 90
+OPTIMIZER_WEIGHT_BACKLOG: float = 0.50
+OPTIMIZER_WEIGHT_AGE: float = 0.30
+OPTIMIZER_WEIGHT_INFLOW: float = 0.20
+OPTIMIZER_DEFAULT_CREWS: int = 50
+
 
 @dataclass(frozen=True)
 class PageSpec:
@@ -108,25 +215,26 @@ class PageSpec:
     is_hero_module: bool = False
 
 
-# Palantir + Linear + Vercel inspired layered dark palette
+# Professional light government intelligence palette
 THEME: Dict[str, str] = {
-    "bg_main": "#0B0F14",
-    "bg_surface": "#0E131A",
-    "bg_card": "#111820",
-    "bg_secondary": "#151D27",
-    "bg_elevated": "#192330",
-    "border": "#243040",
-    "border_subtle": "#1A2330",
-    "border_hover": "#33465D",
-    "accent": "#38BDF8",
-    "accent_muted": "#2B6CB0",
-    "accent_soft": "rgba(56, 189, 248, 0.12)",
-    "text_primary": "#E2E8F0",
-    "text_secondary": "#94A3B8",
+    "bg_main": "#F8FAFC",
+    "bg_surface": "#F1F5F9",
+    "bg_card": "#FFFFFF",
+    "bg_secondary": "#F1F5F9",
+    "bg_elevated": "#E2E8F0",
+    "border": "#E2E8F0",
+    "border_subtle": "#E2E8F0",
+    "border_hover": "#CBD5E1",
+    "primary_navy": "#0F172A",
+    "accent": "#2563EB",
+    "accent_muted": "#1D4ED8",
+    "accent_soft": "rgba(37, 99, 235, 0.10)",
+    "text_primary": "#0F172A",
+    "text_secondary": "#64748B",
     "text_muted": "#64748B",
-    "risk_critical": "#EF4444",
-    "risk_moderate": "#F59E0B",
-    "risk_low": "#22C55E",
+    "risk_critical": "#DC2626",
+    "risk_moderate": "#D97706",
+    "risk_low": "#059669",
 }
 
 SEVERITY_COLORS: Dict[str, str] = {

@@ -1,64 +1,46 @@
-/* CivicAudit AI — Palantir + Linear + Vercel inspired intelligence UI */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+/* CivicAudit AI — Clean Light Municipal Decision-Support Stylesheet (Offline-Safe) */
 
 :root {
-    --bg-main: #0B0F14;
-    --bg-surface: #0E131A;
-    --bg-card: #111820;
-    --bg-secondary: #151D27;
-    --bg-elevated: #192330;
-    --border-color: #243040;
-    --border-subtle: #1A2330;
-    --border-hover: #34475E;
-    --accent: #38BDF8;
-    --accent-dim: rgba(56, 189, 248, 0.14);
-    --text-primary: #E2E8F0;
-    --text-secondary: #94A3B8;
-    --text-muted: #64748B;
-    --risk-critical: #EF4444;
-    --risk-moderate: #F59E0B;
-    --risk-low: #22C55E;
-    --radius: 8px;
-    --radius-lg: 10px;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -18px rgba(0, 0, 0, 0.65);
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --primary-navy: #0F172A;
+    --primary-blue: #2563EB;
+    --primary-blue-hover: #1D4ED8;
+    --bg-main: #F8FAFC;
+    --bg-surface: #F1F5F9;
+    --bg-card: #FFFFFF;
+    --bg-secondary: #F1F5F9;
+    --border-color: #E2E8F0;
+    --border-hover: #CBD5E1;
+    --text-primary: #0F172A;
+    --text-secondary: #64748B;
+    --positive: #059669;
+    --warning: #D97706;
+    --critical: #DC2626;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
-/* Global canvas with ultra-subtle radial top light + technical grid texture */
-html, body, [class*="css"] {
+/* Global typography & light background */
+html, body, .stApp {
     font-family: var(--font-sans);
+    background-color: var(--bg-main);
     color: var(--text-primary);
 }
 
-.stApp {
-    font-family: var(--font-sans);
-    background-color: var(--bg-main);
-    background-image:
-        radial-gradient(ellipse 75% 42% at 50% -8%, rgba(56, 189, 248, 0.07), transparent 70%),
-        linear-gradient(to right, rgba(148, 163, 184, 0.028) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(148, 163, 184, 0.028) 1px, transparent 1px);
-    background-size: 100% 100%, 40px 40px, 40px 40px;
-    background-attachment: local;
-}
-
-/* Hide default Streamlit chrome */
+/* Keep default header/sidebar out of the way of custom top navigation */
 section[data-testid="stSidebar"],
 button[data-testid="stExpandSidebarButton"],
-div[data-testid="collapsedControl"],
 #MainMenu,
-header[data-testid="stHeader"] {
+header[data-testid="stHeader"],
+footer {
     display: none !important;
 }
 
-footer {
-    visibility: hidden;
-    height: 0;
-}
-
 .block-container {
-    max-width: 1420px;
-    padding-top: 0.9rem !important;
+    max-width: 1380px;
+    padding-top: 1rem !important;
     padding-bottom: 2.5rem !important;
     padding-left: 2rem !important;
     padding-right: 2rem !important;
@@ -79,29 +61,27 @@ footer {
     flex-shrink: 0;
 }
 
-/* Persistent custom application header */
+/* Application Top Header */
 .ca-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.55rem 0 0.85rem 0;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.65rem 0 0.85rem 0;
+    border-bottom: 1px solid var(--border-color);
 }
 
 .ca-brand {
     display: flex;
     align-items: center;
-    gap: 0.8rem;
+    gap: 0.75rem;
 }
 
 .ca-logo {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    background: linear-gradient(180deg, #16202B 0%, #101720 100%);
-    border: 1px solid var(--border-color);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background-color: var(--primary-navy);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -111,151 +91,133 @@ footer {
 .ca-brand-text {
     display: flex;
     flex-direction: column;
-    line-height: 1.22;
+    line-height: 1.2;
 }
 
 .ca-brand-title {
-    font-size: 0.98rem;
-    font-weight: 600;
+    font-size: 1.05rem;
+    font-weight: 700;
     letter-spacing: -0.02em;
-    color: var(--text-primary);
+    color: var(--primary-navy);
 }
 
 .ca-ai-accent {
-    color: var(--accent);
-    font-weight: 600;
+    color: var(--primary-blue);
 }
 
 .ca-brand-subtitle {
-    font-size: 0.74rem;
+    font-size: 0.78rem;
     font-weight: 400;
     color: var(--text-secondary);
-    letter-spacing: 0.005em;
 }
 
 .ca-header-meta {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: 0.5rem;
 }
 
 .ca-status-chip {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    font-family: var(--font-mono);
-    font-size: 0.69rem;
-    font-weight: 500;
-    letter-spacing: 0.03em;
-    color: var(--text-secondary);
-    background-color: var(--bg-surface);
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--primary-navy);
+    background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 0.24rem 0.62rem;
+    border-radius: 999px;
+    padding: 0.28rem 0.75rem;
     white-space: nowrap;
 }
 
 .ca-pulse-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background-color: var(--accent);
+    background-color: var(--positive);
 }
 
-/* Custom compact horizontal top navigation */
+/* Horizontal Top Navigation Bar */
 .st-key-ca_top_nav {
-    border-bottom: 1px solid var(--border-color);
-    padding: 0.3rem 0 0 0 !important;
-    margin-bottom: 1.35rem !important;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
+    padding: 0.35rem 0.45rem !important;
+    margin-top: 0.75rem !important;
+    margin-bottom: 0.9rem !important;
     gap: 0.25rem !important;
+    flex-wrap: wrap;
 }
 
 .st-key-ca_top_nav button {
-    position: relative;
     background-color: transparent !important;
-    border: none !important;
-    border-bottom: 2px solid transparent !important;
-    border-radius: 6px 6px 0 0 !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--radius-sm) !important;
     color: var(--text-secondary) !important;
-    font-size: 0.82rem !important;
+    font-size: 0.84rem !important;
     font-weight: 500 !important;
-    letter-spacing: -0.005em;
-    padding: 0.48rem 0.82rem 0.58rem 0.82rem !important;
-    margin: 0 !important;
+    padding: 0.45rem 0.85rem !important;
     box-shadow: none !important;
-    transition: color 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-                background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-                border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
     white-space: nowrap;
 }
 
 .st-key-ca_top_nav button:hover {
-    color: var(--text-primary) !important;
-    background-color: rgba(25, 35, 48, 0.65) !important;
+    color: var(--primary-navy) !important;
+    background-color: var(--bg-surface) !important;
 }
 
 .st-key-ca_top_nav button[kind="primary"] {
-    color: var(--text-primary) !important;
-    background-color: rgba(56, 189, 248, 0.06) !important;
-    border-bottom: 2px solid var(--accent) !important;
+    color: #FFFFFF !important;
+    background-color: var(--primary-blue) !important;
+    border-color: var(--primary-blue) !important;
+    font-weight: 600 !important;
 }
 
-.st-key-ca_top_nav button:focus {
-    box-shadow: none !important;
-    outline: none !important;
-}
-
-/* Overview Compact Hero Section */
+/* Overview Hero Banner */
 .ca-hero {
-    position: relative;
-    overflow: hidden;
     background-color: var(--bg-card);
-    background-image:
-        radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.085), transparent 46%),
-        radial-gradient(circle at 12% 100%, rgba(43, 108, 176, 0.06), transparent 45%),
-        linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--shadow-card);
-    padding: 1.55rem 1.75rem;
-    margin-bottom: 1.15rem;
+    border-left: 4px solid var(--primary-blue);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
+    padding: 1.5rem 1.75rem;
+    margin-bottom: 1rem;
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 1.5rem;
     flex-wrap: wrap;
 }
 
 .ca-hero-content {
-    max-width: 720px;
+    max-width: 680px;
 }
 
 .ca-hero-eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.71rem;
-    font-weight: 500;
-    letter-spacing: 0.14em;
-    color: var(--accent);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--primary-blue);
     text-transform: uppercase;
-    margin-bottom: 0.55rem;
-    display: flex;
+    margin-bottom: 0.45rem;
+    display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.4rem;
 }
 
 .ca-hero-title {
-    font-size: 1.92rem;
-    font-weight: 500;
-    letter-spacing: -0.03em;
-    color: var(--text-primary);
-    line-height: 1.15;
-    margin: 0 0 0.5rem 0;
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--primary-navy);
+    line-height: 1.2;
+    margin: 0 0 0.45rem 0;
 }
 
 .ca-hero-subtitle {
-    font-size: 0.92rem;
+    font-size: 0.94rem;
     color: var(--text-secondary);
     line-height: 1.55;
     margin: 0;
@@ -263,31 +225,31 @@ footer {
 
 .ca-hero-meta {
     display: grid;
-    grid-template-columns: repeat(2, minmax(132px, 1fr));
-    gap: 0.55rem;
+    grid-template-columns: repeat(2, minmax(145px, 1fr));
+    gap: 0.65rem;
     flex-shrink: 0;
 }
 
 .ca-hero-stat {
-    background-color: rgba(11, 15, 20, 0.75);
-    border: 1px solid var(--border-subtle);
-    border-radius: 7px;
-    padding: 0.55rem 0.75rem;
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 0.85rem;
 }
 
 .ca-hero-stat-label {
-    font-family: var(--font-mono);
-    font-size: 0.64rem;
-    color: var(--text-muted);
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--text-secondary);
     text-transform: uppercase;
-    letter-spacing: 0.06em;
-    margin-bottom: 0.18rem;
+    letter-spacing: 0.05em;
+    margin-bottom: 0.15rem;
 }
 
 .ca-hero-stat-val {
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--primary-navy);
     font-variant-numeric: tabular-nums;
 }
 
@@ -297,63 +259,62 @@ footer {
     align-items: flex-end;
     justify-content: space-between;
     gap: 1rem;
-    padding-bottom: 0.9rem;
-    margin-bottom: 1.15rem;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.25rem 0 0.85rem 0;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--border-color);
     flex-wrap: wrap;
 }
 
 .ca-page-eyebrow {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    font-weight: 500;
-    letter-spacing: 0.1em;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--accent);
-    margin-bottom: 0.38rem;
+    color: var(--primary-blue);
+    margin-bottom: 0.3rem;
 }
 
 .ca-page-title {
     font-size: 1.48rem;
-    font-weight: 500;
-    letter-spacing: -0.025em;
-    color: var(--text-primary);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--primary-navy);
     margin: 0;
-    line-height: 1.22;
+    line-height: 1.25;
 }
 
 .ca-page-subtitle {
-    font-size: 0.87rem;
+    font-size: 0.92rem;
     font-weight: 400;
     color: var(--text-secondary);
-    margin: 0.32rem 0 0 0;
+    margin: 0.28rem 0 0 0;
     line-height: 1.45;
+    max-width: 780px;
 }
 
 .ca-data-tag {
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    font-weight: 500;
-    color: var(--text-secondary);
-    background-color: var(--bg-secondary);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--primary-navy);
+    background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 0.28rem 0.65rem;
+    border-radius: 999px;
+    padding: 0.28rem 0.72rem;
     white-space: nowrap;
 }
 
-/* Refined KPI Cards */
+/* KPI Cards */
 .ca-kpi-card {
-    background: linear-gradient(180deg, #131B24 0%, #101720 100%);
+    background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), var(--shadow-card);
-    padding: 1.05rem 1.15rem;
+    box-shadow: var(--shadow-card);
+    padding: 1rem 1.15rem;
     height: 100%;
-    transition: border-color 0.18s ease, transform 0.18s ease;
+    transition: border-color 0.15s ease;
 }
 
 .ca-kpi-card:hover {
@@ -365,110 +326,147 @@ footer {
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    margin-bottom: 0.62rem;
+    margin-bottom: 0.55rem;
 }
 
 .ca-kpi-label {
-    font-size: 0.76rem;
-    font-weight: 500;
+    font-size: 0.8rem;
+    font-weight: 600;
     color: var(--text-secondary);
-    letter-spacing: 0.01em;
 }
 
 .ca-kpi-badge {
-    font-family: var(--font-mono);
-    font-size: 0.65rem;
-    font-weight: 500;
-    color: var(--text-muted);
-    background-color: var(--bg-main);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 0.14rem 0.44rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 0.12rem 0.48rem;
     white-space: nowrap;
 }
 
 .ca-kpi-value {
-    font-size: 1.72rem;
-    font-weight: 600;
-    letter-spacing: -0.03em;
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
-    color: var(--text-primary);
+    color: var(--primary-navy);
     line-height: 1.15;
-    margin-bottom: 0.42rem;
+    margin-bottom: 0.35rem;
 }
 
 .ca-kpi-caption {
-    font-size: 0.74rem;
-    color: var(--text-muted);
+    font-size: 0.77rem;
+    color: var(--text-secondary);
     line-height: 1.38;
 }
 
 .ca-sev-dot {
     display: inline-block;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     margin-right: 0.42rem;
     vertical-align: middle;
+    flex-shrink: 0;
 }
 
-/* Bento Panels & Containers */
+/* Bordered Card Containers */
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius-lg) !important;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), var(--shadow-card);
-    padding: 1.05rem 1.15rem !important;
+    border-radius: var(--radius) !important;
+    box-shadow: var(--shadow-card);
+    padding: 1rem 1.15rem !important;
 }
 
+/* Panel & Question-Based Chart Headers */
 .ca-panel-header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
-    margin-bottom: 0.78rem;
+    margin-bottom: 0.65rem;
 }
 
 .ca-panel-title-wrap {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
 }
 
 .ca-panel-title {
-    font-size: 0.94rem;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--primary-navy);
     margin: 0;
-    letter-spacing: -0.015em;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
 }
 
 .ca-panel-subtitle {
-    font-size: 0.78rem;
+    font-size: 0.82rem;
     color: var(--text-secondary);
-    margin: 0.22rem 0 0 0;
-    line-height: 1.4;
+    margin: 0.2rem 0 0 0;
+    line-height: 1.42;
 }
 
 .ca-panel-tag {
-    font-family: var(--font-mono);
-    font-size: 0.67rem;
-    font-weight: 500;
-    color: var(--text-muted);
-    background-color: var(--bg-secondary);
+    font-size: 0.69rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background-color: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 0.16rem 0.48rem;
+    border-radius: 6px;
+    padding: 0.16rem 0.52rem;
     white-space: nowrap;
 }
 
-/* Hero Spotlight Panel (Module 01 on Overview) */
+/* Compact Chart Explanation Block (KEY INSIGHT / HOW THIS HELPS / RECOMMENDED ACTION) */
+.ca-explain-box {
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 0.72rem 0.9rem;
+    margin-top: 0.55rem;
+    margin-bottom: 0.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+}
+
+.ca-explain-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    font-size: 0.82rem;
+    line-height: 1.42;
+    color: var(--text-primary);
+}
+
+.ca-explain-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-top: 0.38rem;
+    flex-shrink: 0;
+}
+
+.ca-explain-label {
+    font-size: 0.71rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-right: 0.35rem;
+    white-space: nowrap;
+}
+
+/* Overview Spotlight Banner */
 .ca-spotlight-banner {
-    background: linear-gradient(180deg, rgba(56, 189, 248, 0.07) 0%, rgba(17, 24, 32, 0) 100%);
-    border-top: 2px solid var(--accent);
-    border-radius: 6px 6px 0 0;
-    padding: 0.75rem 0.85rem 0.65rem 0.85rem;
-    margin: -0.25rem -0.25rem 0.75rem -0.25rem;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 0.75rem;
+    margin-bottom: 0.75rem;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -479,90 +477,82 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .ca-spotlight-eyebrow {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    font-family: var(--font-mono);
-    font-size: 0.68rem;
-    font-weight: 500;
-    letter-spacing: 0.09em;
+    gap: 0.4rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--accent);
-    margin-bottom: 0.3rem;
+    color: var(--primary-blue);
+    margin-bottom: 0.22rem;
 }
 
 .ca-spotlight-title {
-    font-size: 1.06rem;
-    font-weight: 500;
-    color: var(--text-primary);
-    letter-spacing: -0.02em;
-    margin: 0 0 0.25rem 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--primary-navy);
+    margin: 0 0 0.2rem 0;
 }
 
 .ca-spotlight-desc {
-    font-size: 0.8rem;
+    font-size: 0.83rem;
     color: var(--text-secondary);
-    line-height: 1.45;
+    line-height: 1.42;
     margin: 0;
 }
 
 .ca-spotlight-stats {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 0.55rem;
+    gap: 0.6rem;
     margin-bottom: 0.75rem;
 }
 
 .ca-mini-stat {
-    background-color: var(--bg-secondary);
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    padding: 0.55rem 0.68rem;
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 0.55rem 0.75rem;
 }
 
 .ca-mini-stat-label {
-    font-size: 0.7rem;
-    color: var(--text-muted);
-    margin-bottom: 0.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 0.15rem;
 }
 
 .ca-mini-stat-val {
-    font-size: 1.05rem;
-    font-weight: 600;
+    font-size: 1.02rem;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--text-primary);
+    color: var(--primary-navy);
 }
 
-/* Compact Five-Module Preview Cards */
+/* Section Label & Module Cards */
 .ca-section-label {
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    font-weight: 500;
-    letter-spacing: 0.12em;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--text-muted);
-    margin: 0.35rem 0 0.65rem 0;
+    color: var(--text-secondary);
+    margin: 0.4rem 0 0.65rem 0;
 }
 
 .ca-mod-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 0.9rem 0.95rem 0.8rem 0.95rem;
-    min-height: 142px;
+    box-shadow: var(--shadow-card);
+    padding: 0.95rem 1rem 0.85rem 1rem;
+    min-height: 150px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    margin-bottom: 0.4rem;
-    transition: border-color 0.18s ease, background-color 0.18s ease;
-}
-
-.ca-mod-card:hover {
-    border-color: var(--border-hover);
-    background-color: var(--bg-secondary);
+    margin-bottom: 0.45rem;
 }
 
 .ca-mod-card--hero {
-    border-top: 2px solid var(--accent);
-    background: linear-gradient(180deg, rgba(56, 189, 248, 0.05) 0%, var(--bg-card) 55%);
+    border-top: 3px solid var(--primary-blue);
 }
 
 .ca-mod-top {
@@ -573,35 +563,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 .ca-mod-num {
-    font-family: var(--font-mono);
     font-size: 0.72rem;
-    font-weight: 500;
-    color: var(--accent);
-    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: var(--primary-blue);
+    background-color: rgba(37, 99, 235, 0.08);
+    border-radius: 6px;
+    padding: 0.12rem 0.45rem;
 }
 
 .ca-mod-title {
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--primary-navy);
     line-height: 1.3;
     margin-bottom: 0.3rem;
 }
 
 .ca-mod-desc {
-    font-size: 0.75rem;
+    font-size: 0.78rem;
     color: var(--text-secondary);
-    line-height: 1.4;
+    line-height: 1.42;
 }
 
-/* Findings list */
+/* Finding Cards */
 .ca-finding-item {
-    background-color: var(--bg-secondary);
+    background-color: var(--bg-main);
     border: 1px solid var(--border-color);
-    border-left-width: 3px;
-    border-radius: var(--radius);
+    border-left-width: 4px;
+    border-radius: var(--radius-sm);
     padding: 0.85rem 1rem;
-    margin-bottom: 0.65rem;
+    margin-bottom: 0.6rem;
 }
 
 .ca-finding-item:last-child {
@@ -613,159 +604,145 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.32rem;
+    flex-wrap: wrap;
 }
 
 .ca-finding-title {
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--primary-navy);
 }
 
 .ca-finding-sev {
-    font-family: var(--font-mono);
-    font-size: 0.68rem;
-    font-weight: 500;
-    padding: 0.14rem 0.48rem;
-    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
     border: 1px solid var(--border-color);
     background-color: var(--bg-card);
     white-space: nowrap;
 }
 
 .ca-finding-desc {
-    font-size: 0.79rem;
-    color: var(--text-secondary);
-    line-height: 1.46;
-    margin-bottom: 0.42rem;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    line-height: 1.45;
+    margin-bottom: 0.38rem;
 }
 
 .ca-finding-evidence {
     font-family: var(--font-mono);
-    font-size: 0.71rem;
-    color: var(--text-muted);
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.38rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-color);
+    padding-top: 0.35rem;
 }
 
-/* Empty / Pending / GIS technical placeholder box */
+/* Empty & Placeholder Boxes */
 .ca-empty-box {
-    background-color: var(--bg-surface);
-    background-image:
-        linear-gradient(to right, rgba(148, 163, 184, 0.035) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
-    background-size: 24px 24px;
-    border: 1px dashed var(--border-color);
-    border-radius: var(--radius);
-    padding: 1.85rem 1.35rem;
+    background-color: var(--bg-main);
+    border: 1px dashed var(--border-hover);
+    border-radius: var(--radius-sm);
+    padding: 1.7rem 1.25rem;
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.55rem;
+    gap: 0.45rem;
 }
 
 .ca-empty-title {
-    font-size: 0.89rem;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--primary-navy);
 }
 
 .ca-empty-text {
-    font-size: 0.79rem;
+    font-size: 0.82rem;
     color: var(--text-secondary);
-    max-width: 470px;
+    max-width: 480px;
     line-height: 1.5;
 }
 
 .ca-empty-hint {
     font-family: var(--font-mono);
-    font-size: 0.71rem;
-    color: var(--text-muted);
+    font-size: 0.72rem;
+    color: var(--text-secondary);
     background-color: var(--bg-card);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 0.25rem 0.55rem;
-    margin-top: 0.2rem;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 0.22rem 0.58rem;
+    margin-top: 0.15rem;
 }
 
-/* Risk legend */
+/* Risk Legend */
 .ca-legend {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 1rem;
-    padding: 0.62rem 0.9rem;
-    background-color: var(--bg-secondary);
+    padding: 0.58rem 0.85rem;
+    background-color: var(--bg-main);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius);
-    margin-top: 0.65rem;
+    border-radius: var(--radius-sm);
+    margin-top: 0.6rem;
 }
 
 .ca-legend-item {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.75rem;
+    font-size: 0.78rem;
     color: var(--text-secondary);
+    font-weight: 500;
 }
 
-/* Inputs, selectboxes, expanders */
-div[data-baseweb="select"] > div,
-div[data-baseweb="input"] > div,
-div[data-testid="stNumberInput"] input {
-    background-color: var(--bg-secondary) !important;
-    border-color: var(--border-color) !important;
-    border-radius: 6px !important;
-    color: var(--text-primary) !important;
-    font-size: 0.83rem !important;
-}
-
+/* Expanders */
 div[data-testid="stExpander"] {
     background-color: var(--bg-card) !important;
     border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius) !important;
+    border-radius: var(--radius-sm) !important;
 }
 
-/* Secondary buttons inside cards/modules */
+/* Secondary Buttons */
 div[data-testid="stButton"] button[kind="secondary"] {
-    background-color: var(--bg-secondary);
+    background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
-    color: var(--text-primary);
-    font-size: 0.79rem;
+    border-radius: var(--radius-sm);
+    color: var(--primary-navy);
+    font-size: 0.82rem;
     font-weight: 500;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
 div[data-testid="stButton"] button[kind="secondary"]:hover {
-    border-color: var(--accent);
-    background-color: var(--bg-elevated);
-    color: var(--text-primary);
+    border-color: var(--primary-blue);
+    color: var(--primary-blue);
+    background-color: var(--bg-main);
 }
 
-/* Minimal footer */
+/* Footer */
 .ca-footer {
-    margin-top: 2.5rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border-subtle);
+    margin-top: 2rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border-color);
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 0.75rem;
-    font-size: 0.74rem;
-    color: var(--text-muted);
+    font-size: 0.76rem;
+    color: var(--text-secondary);
 }
 
 .ca-footer-left {
     display: flex;
     align-items: center;
-    gap: 0.65rem;
+    gap: 0.6rem;
     flex-wrap: wrap;
 }
 
 .ca-footer-sep {
-    color: var(--border-color);
+    color: var(--border-hover);
 }

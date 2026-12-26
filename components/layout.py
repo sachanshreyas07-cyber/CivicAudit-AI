@@ -87,7 +87,7 @@ def render_page_header(
         if module_num
         else ("SPATIAL LAYER" if icon_key == "map" else "SYSTEM OVERVIEW")
     )
-    icon_html = get_icon_svg(icon_key, color="#38BDF8", size=14)
+    icon_html = get_icon_svg(icon_key, color="#2563EB", size=14)
     tag_html = f'<span class="ca-data-tag">{escape(status_tag)}</span>' if status_tag else ""
 
     st.html(

@@ -1,4 +1,4 @@
-"""Reusable Plotly chart builders with consistent dark analytical styling."""
+"""Reusable Plotly chart builders with clean light municipal intelligence styling."""
 
 from typing import Dict, List, Optional
 
@@ -14,9 +14,9 @@ except ImportError:  # pragma: no cover - surfaced cleanly if plotly is missing
     go = None  # type: ignore[assignment]
 
 
-_GRID_COLOR = "#1B2533"
-_AXIS_LINE_COLOR = "#243040"
-_FONT_FAMILY = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
+_GRID_COLOR = "#E2E8F0"
+_AXIS_LINE_COLOR = "#CBD5E1"
+_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Arial, sans-serif"
 
 
 def _has_columns(df: Optional[pd.DataFrame], required: List[str]) -> bool:
@@ -33,13 +33,13 @@ def apply_civic_theme(
     y_title: Optional[str] = None,
     show_legend: bool = False,
 ) -> "go.Figure":
-    """Apply standardized Palantir/Linear-inspired styling to a Plotly figure."""
+    """Apply clean, high-contrast light styling to a Plotly figure."""
     fig.update_layout(
         height=height,
-        margin=dict(l=12, r=12, t=12, b=14),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(17, 24, 32, 0.55)",
-        font=dict(family=_FONT_FAMILY, size=11, color=THEME["text_secondary"]),
+        margin=dict(l=16, r=16, t=24, b=24),
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        font=dict(family=_FONT_FAMILY, size=11.5, color=THEME["text_primary"]),
         hovermode="x unified",
         showlegend=show_legend,
         legend=dict(
@@ -48,29 +48,31 @@ def apply_civic_theme(
             y=1.02,
             xanchor="right",
             x=1.0,
-            bgcolor="rgba(0,0,0,0)",
-            font=dict(size=11, color=THEME["text_secondary"]),
+            bgcolor="rgba(255,255,255,0.85)",
+            font=dict(size=11, color=THEME["text_primary"]),
         ),
         hoverlabel=dict(
-            bgcolor=THEME["bg_secondary"],
-            bordercolor=THEME["border"],
-            font=dict(family=_FONT_FAMILY, size=12, color=THEME["text_primary"]),
+            bgcolor="#0F172A",
+            bordercolor="#0F172A",
+            font=dict(family=_FONT_FAMILY, size=12, color="#FFFFFF"),
         ),
     )
     fig.update_xaxes(
-        title=dict(text=x_title or "", font=dict(size=11, color=THEME["text_muted"])),
+        title=dict(text=x_title or "", font=dict(size=11.5, color=THEME["text_secondary"])),
         showgrid=False,
         zeroline=False,
         linecolor=_AXIS_LINE_COLOR,
+        automargin=True,
         tickfont=dict(size=11, color=THEME["text_secondary"]),
     )
     fig.update_yaxes(
-        title=dict(text=y_title or "", font=dict(size=11, color=THEME["text_muted"])),
+        title=dict(text=y_title or "", font=dict(size=11.5, color=THEME["text_secondary"])),
         showgrid=True,
         gridcolor=_GRID_COLOR,
         gridwidth=1,
         zeroline=False,
         linecolor=_AXIS_LINE_COLOR,
+        automargin=True,
         tickfont=dict(size=11, color=THEME["text_secondary"]),
     )
     return fig
@@ -78,8 +80,8 @@ def apply_civic_theme(
 
 def render_chart_or_empty(
     fig: Optional["go.Figure"],
-    empty_title: str = "Visualization awaiting analytical output",
-    empty_message: str = "Connect aggregated backend data to render this chart.",
+    empty_title: str = "No chart data available",
+    empty_message: str = "Adjust filters or load data to display this visualization.",
     integration_hint: Optional[str] = None,
     height_px: int = 240,
 ) -> None:
@@ -120,7 +122,7 @@ def build_line_chart(
     y_title: Optional[str] = None,
     fill_area: bool = True,
 ) -> Optional["go.Figure"]:
-    """Build a minimal dark time-series line chart with subtle area shading."""
+    """Build a clean light time-series line chart with subtle area shading."""
     if go is None or not _has_columns(df, [x_col, y_col]):
         return None
 
@@ -128,7 +130,7 @@ def build_line_chart(
     if clean_df.empty:
         return None
 
-    fill_color = "rgba(56, 189, 248, 0.08)" if line_color == THEME["accent"] else "rgba(148, 163, 184, 0.08)"
+    fill_color = "rgba(37, 99, 235, 0.08)" if line_color == THEME["accent"] else "rgba(15, 23, 42, 0.06)"
 
     fig = go.Figure(
         data=[
@@ -136,12 +138,11 @@ def build_line_chart(
                 x=clean_df[x_col],
                 y=clean_df[y_col],
                 name=series_name,
-                mode="lines+markers",
-                line=dict(color=line_color, width=2),
-                marker=dict(size=4.5, color=line_color, line=dict(width=1, color=THEME["bg_card"])),
+                mode="lines",
+                line=dict(color=line_color, width=2.2),
                 fill="tozeroy" if fill_area else None,
                 fillcolor=fill_color if fill_area else None,
-                hovertemplate="%{x}<br><b>%{y:,}</b><extra></extra>",
+                hovertemplate="%{x}<br>" + series_name + ": <b>%{y:,}</b><extra></extra>",
             )
         ]
     )
@@ -152,7 +153,7 @@ def build_horizontal_bar_chart(
     df: Optional[pd.DataFrame],
     label_col: str,
     value_col: str,
-    bar_color: str = THEME["accent_muted"],
+    bar_color: str = THEME["accent"],
     height: int = 290,
     x_title: Optional[str] = None,
 ) -> Optional["go.Figure"]:
@@ -171,12 +172,12 @@ def build_horizontal_bar_chart(
                 y=clean_df[label_col],
                 orientation="h",
                 marker=dict(color=bar_color, line=dict(width=0)),
-                hovertemplate="%{y}: <b>%{x:,}</b><extra></extra>",
+                hovertemplate="<b>%{y}</b><br>Value: <b>%{x:,}</b><extra></extra>",
             )
         ]
     )
     apply_civic_theme(fig, height=height, x_title=x_title)
-    fig.update_layout(hovermode="y unified")
+    fig.update_layout(hovermode="closest")
     fig.update_xaxes(showgrid=True, gridcolor=_GRID_COLOR)
     fig.update_yaxes(showgrid=False)
     return fig
@@ -188,7 +189,7 @@ def build_bar_chart(
     y_col: str,
     color_col: Optional[str] = None,
     color_map: Optional[Dict[str, str]] = None,
-    default_color: str = THEME["accent_muted"],
+    default_color: str = THEME["accent"],
     height: int = 280,
     x_title: Optional[str] = None,
     y_title: Optional[str] = None,
@@ -214,7 +215,7 @@ def build_bar_chart(
                 x=clean_df[x_col],
                 y=clean_df[y_col],
                 marker=dict(color=colors, line=dict(width=0)),
-                hovertemplate=f"%{{x}}: <b>%{{y:{y_hover_format}}}</b><extra></extra>",
+                hovertemplate=f"<b>%{{x}}</b><br>Value: <b>%{{y:{y_hover_format}}}</b><extra></extra>",
             )
         ]
     )
@@ -227,22 +228,24 @@ def build_heatmap(
     zmin: Optional[float] = None,
     zmax: Optional[float] = None,
     diverging: bool = False,
+    x_title: Optional[str] = None,
+    y_title: Optional[str] = None,
 ) -> Optional["go.Figure"]:
-    """Build a minimal heatmap from a 2D DataFrame (index=rows, columns=cols)."""
+    """Build a clean light-theme heatmap from a 2D DataFrame (index=rows, columns=cols)."""
     if go is None or matrix_df is None or matrix_df.empty:
         return None
 
     colorscale = (
         [
-            [0.0, "#1E3A5F"],
-            [0.5, "#151D27"],
-            [1.0, THEME["accent"]],
+            [0.0, "#DC2626"],
+            [0.5, "#F8FAFC"],
+            [1.0, "#2563EB"],
         ]
         if diverging
         else [
-            [0.0, "#151D27"],
-            [0.5, "#1E4E79"],
-            [1.0, THEME["accent"]],
+            [0.0, "#F1F5F9"],
+            [0.5, "#93C5FD"],
+            [1.0, "#1D4ED8"],
         ]
     )
 
@@ -257,9 +260,9 @@ def build_heatmap(
                 zmax=zmax,
                 xgap=2,
                 ygap=2,
-                hovertemplate="%{y} | %{x}: <b>%{z:.2f}</b><extra></extra>",
+                hovertemplate="<b>%{y}</b><br>%{x}: <b>%{z:.2f}</b><extra></extra>",
                 colorbar=dict(
-                    thickness=9,
+                    thickness=10,
                     len=0.85,
                     outlinewidth=0,
                     tickfont=dict(size=10, color=THEME["text_secondary"]),
@@ -267,7 +270,7 @@ def build_heatmap(
             )
         ]
     )
-    apply_civic_theme(fig, height=height)
+    apply_civic_theme(fig, height=height, x_title=x_title, y_title=y_title)
     fig.update_layout(hovermode="closest")
     fig.update_yaxes(showgrid=False, autorange="reversed")
     fig.update_xaxes(showgrid=False)
@@ -282,8 +285,10 @@ def build_dual_series_chart(
     name1: str,
     name2: str,
     height: int = 290,
+    x_title: Optional[str] = None,
+    y_title: Optional[str] = None,
 ) -> Optional["go.Figure"]:
-    """Build a clean two-series comparison chart."""
+    """Build a clean two-series comparison chart with readable colors."""
     if go is None or not _has_columns(df, [x_col, y1_col, y2_col]):
         return None
 
@@ -298,20 +303,20 @@ def build_dual_series_chart(
                 y=clean_df[y1_col],
                 name=name1,
                 mode="lines+markers",
-                line=dict(color=THEME["accent"], width=2),
-                marker=dict(size=4),
+                line=dict(color=THEME["accent"], width=2.2),
+                marker=dict(size=4.5, color=THEME["accent"]),
             ),
             go.Scatter(
                 x=clean_df[x_col],
                 y=clean_df[y2_col],
                 name=name2,
                 mode="lines+markers",
-                line=dict(color=THEME["risk_moderate"], width=1.8, dash="dot"),
-                marker=dict(size=4),
+                line=dict(color=THEME["risk_moderate"], width=2.0, dash="dash"),
+                marker=dict(size=4.5, color=THEME["risk_moderate"]),
             ),
         ]
     )
-    return apply_civic_theme(fig, height=height, show_legend=True)
+    return apply_civic_theme(fig, height=height, x_title=x_title, y_title=y_title, show_legend=True)
 
 
 def build_forecast_chart(
@@ -320,6 +325,8 @@ def build_forecast_chart(
     actual_col: str,
     pred_col: str,
     height: int = 290,
+    x_title: Optional[str] = "Period",
+    y_title: Optional[str] = "Complaints",
 ) -> Optional["go.Figure"]:
     """Build a historical vs. predicted trajectory chart."""
     if go is None or not _has_columns(df, [x_col, actual_col, pred_col]):
@@ -333,19 +340,19 @@ def build_forecast_chart(
             go.Scatter(
                 x=df[x_col],
                 y=df[actual_col],
-                name="Historical (Illustrative)",
+                name="Historical (Observed)",
                 mode="lines+markers",
-                line=dict(color=THEME["text_secondary"], width=2),
-                marker=dict(size=4),
+                line=dict(color="#0F172A", width=2.2),
+                marker=dict(size=4.5, color="#0F172A"),
             ),
             go.Scatter(
                 x=df[x_col],
                 y=df[pred_col],
-                name="Predicted (Illustrative)",
+                name="Projected (Illustrative)",
                 mode="lines+markers",
-                line=dict(color=THEME["accent"], width=2, dash="dash"),
-                marker=dict(size=4.5),
+                line=dict(color=THEME["accent"], width=2.2, dash="dash"),
+                marker=dict(size=5, color=THEME["accent"]),
             ),
         ]
     )
-    return apply_civic_theme(fig, height=height, show_legend=True)
+    return apply_civic_theme(fig, height=height, x_title=x_title, y_title=y_title, show_legend=True)
