@@ -14,9 +14,9 @@ except ImportError:  # pragma: no cover - surfaced cleanly if plotly is missing
     go = None  # type: ignore[assignment]
 
 
-_GRID_COLOR = "#E2E8F0"
-_AXIS_LINE_COLOR = "#CBD5E1"
-_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Arial, sans-serif"
+_GRID_COLOR = "#1E2D45"
+_AXIS_LINE_COLOR = "#2E4263"
+_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, Inter, Segoe UI, Roboto, Arial, sans-serif"
 
 
 def _has_columns(df: Optional[pd.DataFrame], required: List[str]) -> bool:
@@ -33,12 +33,12 @@ def apply_civic_theme(
     y_title: Optional[str] = None,
     show_legend: bool = False,
 ) -> "go.Figure":
-    """Apply clean, high-contrast light styling to a Plotly figure."""
+    """Apply clean, high-contrast dark styling to a Plotly figure."""
     fig.update_layout(
         height=height,
-        margin=dict(l=16, r=16, t=24, b=24),
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#FFFFFF",
+        margin=dict(l=12, r=12, t=20, b=20),
+        paper_bgcolor=THEME["bg_card"],
+        plot_bgcolor=THEME["bg_card"],
         font=dict(family=_FONT_FAMILY, size=11.5, color=THEME["text_primary"]),
         hovermode="x unified",
         showlegend=show_legend,
@@ -48,13 +48,13 @@ def apply_civic_theme(
             y=1.02,
             xanchor="right",
             x=1.0,
-            bgcolor="rgba(255,255,255,0.85)",
-            font=dict(size=11, color=THEME["text_primary"]),
+            bgcolor="rgba(17, 28, 46, 0.85)",
+            font=dict(size=11, color=THEME["text_secondary"]),
         ),
         hoverlabel=dict(
-            bgcolor="#0F172A",
-            bordercolor="#0F172A",
-            font=dict(family=_FONT_FAMILY, size=12, color="#FFFFFF"),
+            bgcolor="#0B1120",
+            bordercolor="#2E4263",
+            font=dict(family=_FONT_FAMILY, size=12, color="#F1F5F9"),
         ),
     )
     fig.update_xaxes(
@@ -130,7 +130,11 @@ def build_line_chart(
     if clean_df.empty:
         return None
 
-    fill_color = "rgba(37, 99, 235, 0.08)" if line_color == THEME["accent"] else "rgba(15, 23, 42, 0.06)"
+    fill_color = (
+        "rgba(56, 189, 248, 0.12)"
+        if line_color == THEME["accent"]
+        else "rgba(148, 163, 184, 0.10)"
+    )
 
     fig = go.Figure(
         data=[
@@ -237,15 +241,15 @@ def build_heatmap(
 
     colorscale = (
         [
-            [0.0, "#DC2626"],
-            [0.5, "#F8FAFC"],
-            [1.0, "#2563EB"],
+            [0.0, "#F87171"],
+            [0.5, "#162236"],
+            [1.0, "#38BDF8"],
         ]
         if diverging
         else [
-            [0.0, "#F1F5F9"],
-            [0.5, "#93C5FD"],
-            [1.0, "#1D4ED8"],
+            [0.0, "#162236"],
+            [0.5, "#0284C7"],
+            [1.0, "#38BDF8"],
         ]
     )
 
@@ -342,8 +346,8 @@ def build_forecast_chart(
                 y=df[actual_col],
                 name="Historical (Observed)",
                 mode="lines+markers",
-                line=dict(color="#0F172A", width=2.2),
-                marker=dict(size=4.5, color="#0F172A"),
+                line=dict(color="#F1F5F9", width=2.2),
+                marker=dict(size=4.5, color="#F1F5F9"),
             ),
             go.Scatter(
                 x=df[x_col],

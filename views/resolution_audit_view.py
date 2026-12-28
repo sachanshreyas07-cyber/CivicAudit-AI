@@ -1,12 +1,19 @@
 """Module 02: Resolution Quality & Remarks Auditor page view."""
 
+from html import escape
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import streamlit as st
 
 import config
-from components.cards import render_finding_card, render_kpi_row, render_panel_header
+from components.cards import (
+    render_finding_card,
+    render_kpi_row,
+    render_minimal_kpi_row,
+    render_panel_header,
+    render_recommended_action,
+)
 from components.charts import (
     apply_civic_theme,
     build_bar_chart,
@@ -14,11 +21,21 @@ from components.charts import (
     render_chart_or_empty,
 )
 from components.explain import render_chart_explanation, render_how_calculated, safe_pct
-from components.layout import render_page_header
+from components.layout import (
+    format_date_range,
+    get_investigation_context,
+    get_view_mode,
+    is_investigation_active,
+    render_filter_mismatch_notice,
+    render_investigation_transition,
+    render_page_header,
+    render_story_header,
+)
 from components.placeholders import (
     render_data_table,
     render_empty_state,
     render_methodology_section,
+    render_simple_empty_state,
 )
 from config import PAGE_MAP, THEME
 from src.resolution_auditor import analyze_resolution_quality
@@ -124,8 +141,10 @@ def _get_cached_analysis(
     category: str,
     start_date: Optional[Any],
     end_date: Optional[Any],
+    subcategory: str = "",
 ) -> Dict[str, Any]:
-    """Run analyze_resolution_quality only when dataset or filter values change."""
+    """Run analyze_resolution_quality only when dataset or actual analysis scope changes."""
+    subcat_clean = str(subcategory or "").strip().lower()
     cache_key = (
         id(df),
         len(df),
@@ -133,6 +152,7 @@ def _get_cached_analysis(
         zone,
         ward,
         category,
+        subcat_clean,
         str(start_date) if start_date else "",
         str(end_date) if end_date else "",
     )
@@ -141,8 +161,18 @@ def _get_cached_analysis(
         if isinstance(cached, dict):
             return cached
 
+    # Apply exact subcategory filter before calling existing audit calculations.
+    # Never silently fall back to a broader category when no rows match.
+    analysis_df = df
+    if subcat_clean:
+        if config.COL_SUBCATEGORY in df.columns:
+            sub_match = df[config.COL_SUBCATEGORY].astype(str).str.strip().str.lower() == subcat_clean
+            analysis_df = df.loc[sub_match]
+        else:
+            analysis_df = df.iloc[0:0]
+
     result = analyze_resolution_quality(
-        df,
+        analysis_df,
         zone=zone,
         ward=ward,
         category=category,
@@ -380,7 +410,8 @@ def _build_dqi_donut(audited_df: pd.DataFrame, avg_dqi: float) -> Optional["go.F
                 direction="clockwise",
                 marker=dict(colors=colors, line=dict(color=THEME["bg_card"], width=2)),
                 textinfo="percent",
-                textfont=dict(size=11, color=THEME["text_primary"]),
+                insidetextfont=dict(size=11, color=THEME["bg_main"]),
+                outsidetextfont=dict(size=11, color=THEME["text_primary"]),
                 hovertemplate="<b>%{label}</b><br>Tickets: %{value:,} (%{percent})<extra></extra>",
             )
         ]
@@ -388,9 +419,14 @@ def _build_dqi_donut(audited_df: pd.DataFrame, avg_dqi: float) -> Optional["go.F
     fig.update_layout(
         height=275,
         margin=dict(l=8, r=8, t=12, b=12),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor=THEME["bg_card"],
+        plot_bgcolor=THEME["bg_card"],
         font=dict(size=11, color=THEME["text_secondary"]),
+        hoverlabel=dict(
+            bgcolor=THEME["bg_main"],
+            bordercolor=THEME["border_hover"],
+            font=dict(size=12, color=THEME["text_primary"]),
+        ),
         showlegend=True,
         legend=dict(
             orientation="h",
@@ -402,7 +438,7 @@ def _build_dqi_donut(audited_df: pd.DataFrame, avg_dqi: float) -> Optional["go.F
         ),
         annotations=[
             dict(
-                text=f"<b>{center_text}</b><br><span style='font-size:10px;color:#64748B'>Avg DQI</span>",
+                text=f"<b>{center_text}</b><br><span style='font-size:10px;color:{THEME['text_secondary']}'>Avg DQI</span>",
                 x=0.5,
                 y=0.5,
                 font=dict(size=18, color=THEME["text_primary"]),
@@ -535,8 +571,696 @@ def _build_explorer_table(audited_df: pd.DataFrame, flag_col: str) -> Tuple[pd.D
     return display, total_matches
 
 
+def _compact_html(raw: str) -> str:
+    """Collapse indentation/newlines so HTML renders cleanly."""
+    return " ".join(line.strip() for line in raw.splitlines() if line.strip())
+
+
+def _fmt_exec_pct(value: Any) -> str:
+    """Format a KPI percentage cleanly or return 'N/A' when missing/NaN."""
+    if value is None or pd.isna(value):
+        return "N/A"
+    return f"{float(value):.1f}%"
+
+
+def _build_dqi_tier_counts(audited_df: pd.DataFrame) -> Tuple[List[Dict[str, Any]], int]:
+    """Compute closed-ticket counts and percentages for the 4 DQI tiers."""
+    tiers = [
+        (0.0, "Missing", THEME["risk_critical"]),
+        (25.0, "Short or generic", THEME["risk_moderate"]),
+        (60.0, "Moderate detail", THEME["accent"]),
+        (100.0, "Detailed", THEME["risk_low"]),
+    ]
+    if audited_df is None or audited_df.empty or "is_closed" not in audited_df.columns:
+        return [
+            {"label": lbl, "color": col, "count": 0, "pct": 0.0}
+            for _, lbl, col in tiers
+        ], 0
+
+    dqi_closed = audited_df.loc[audited_df["is_closed"], "documentation_quality_index"].dropna()
+    closed_total = int(len(dqi_closed))
+    counts = dqi_closed.value_counts()
+
+    items: List[Dict[str, Any]] = []
+    for score_val, lbl, col in tiers:
+        cnt = int(counts.get(score_val, 0))
+        items.append(
+            {
+                "label": lbl,
+                "color": col,
+                "count": cnt,
+                "pct": safe_pct(cnt, closed_total),
+            }
+        )
+    return items, closed_total
+
+
+def _build_dqi_stacked_bar(tier_items: List[Dict[str, Any]], closed_total: int) -> Optional["go.Figure"]:
+    """Build a compact 100% horizontal stacked bar showing exact DQI proportions."""
+    if go is None or closed_total <= 0:
+        return None
+
+    fig = go.Figure()
+    for item in tier_items:
+        fig.add_trace(
+            go.Bar(
+                name=item["label"],
+                x=[item["pct"]],
+                y=["Notes"],
+                orientation="h",
+                marker=dict(color=item["color"], line=dict(width=0)),
+                customdata=[[item["count"], closed_total]],
+                hovertemplate=(
+                    f"<b>{item['label']}</b><br>"
+                    "%{x:.1f}% (%{customdata[0]:,} of %{customdata[1]:,} closed)"
+                    "<extra></extra>"
+                ),
+            )
+        )
+
+    fig.update_layout(
+        barmode="stack",
+        height=68,
+        margin=dict(l=0, r=0, t=8, b=8),
+        paper_bgcolor=THEME["bg_card"],
+        plot_bgcolor=THEME["bg_card"],
+        showlegend=False,
+        hoverlabel=dict(
+            bgcolor=THEME["bg_main"],
+            bordercolor=THEME["border_hover"],
+            font=dict(size=12, color=THEME["text_primary"]),
+        ),
+    )
+    fig.update_xaxes(range=[0, 100], visible=False, showgrid=False, zeroline=False)
+    fig.update_yaxes(visible=False, showgrid=False, zeroline=False)
+    return fig
+
+
+def _render_verify_filters(
+    combos: pd.DataFrame,
+    zone_options: List[str],
+    cat_options: List[str],
+    min_date: Any,
+    max_date: Any,
+) -> Tuple[str, str, str, Any]:
+    """Render existing ra_* filter widgets inside a popover or inline bar."""
+    zone = st.selectbox("Zone", zone_options, key="ra_zone")
+
+    if not combos.empty and config.COL_WARD in combos.columns:
+        ward_pool = (
+            combos[combos[config.COL_ZONE] == zone]
+            if zone != "All Zones" and config.COL_ZONE in combos.columns
+            else combos
+        )
+        ward_options = ["All Wards"] + sorted(ward_pool[config.COL_WARD].unique().tolist())
+    else:
+        ward_options = ["All Wards"]
+
+    if st.session_state.get("ra_ward") not in ward_options:
+        st.session_state["ra_ward"] = "All Wards"
+    ward = st.selectbox("Ward", ward_options, key="ra_ward")
+    category = st.selectbox("Category", cat_options, key="ra_category")
+
+    if min_date is not None and max_date is not None:
+        if "ra_date_range" not in st.session_state:
+            st.session_state["ra_date_range"] = (min_date, max_date)
+        date_val = st.date_input(
+            "Date Range",
+            min_value=min_date,
+            max_value=max_date,
+            key="ra_date_range",
+        )
+    else:
+        date_val = ()
+
+    st.button(
+        "Reset",
+        key="ra_reset",
+        on_click=_reset_audit_filters,
+        args=(min_date, max_date),
+        width="stretch",
+    )
+    return zone, ward, category, date_val
+
+
+def _parse_date_range(date_val: Any) -> Tuple[Optional[Any], Optional[Any]]:
+    """Parse Streamlit date_input value into (start_date, end_date)."""
+    start_date: Optional[Any] = None
+    end_date: Optional[Any] = None
+    if isinstance(date_val, (tuple, list)):
+        if len(date_val) == 2:
+            start_date, end_date = date_val[0], date_val[1]
+        elif len(date_val) == 1:
+            start_date = date_val[0]
+            end_date = date_val[0]
+    return start_date, end_date
+
+
+def _resolve_active_subcategory(
+    zone: str,
+    ward: str,
+    category: str,
+    start_date: Optional[Any],
+    end_date: Optional[Any],
+) -> Tuple[str, Optional[str]]:
+    """Return (active_subcategory_filter, disclosure_caption) for active investigations."""
+    if not is_investigation_active():
+        return "", None
+
+    inv_ctx = get_investigation_context()
+    ctx_zone = str(inv_ctx.get("zone", "")).strip().lower()
+    ctx_ward = str(inv_ctx.get("ward", "")).strip().lower()
+    ctx_cat = str(inv_ctx.get("category", "")).strip().lower()
+    ctx_subcat = str(inv_ctx.get("subcategory", "")).strip()
+
+    matches_case = (
+        str(zone).strip().lower() == ctx_zone
+        and str(ward).strip().lower() == ctx_ward
+        and str(category).strip().lower() == ctx_cat
+    )
+    if not matches_case:
+        render_filter_mismatch_notice(current_zone=zone, current_ward=ward, current_category=category)
+        if ctx_subcat:
+            return "", "Subcategory scoping is paused while manual filters differ from the active case."
+        return "", None
+    if ctx_subcat:
+        return (
+            ctx_subcat,
+            f"Scope: Exact case match — **{ward.title()}** ({zone.title()} Zone) · "
+            f"**{ctx_subcat.title()}** ({start_date} to {end_date}).",
+        )
+    return (
+        "",
+        f"Scope note: No subcategory in active case — auditing all **{category.title()}** complaints.",
+    )
+
+
+def _build_exec_recommendation(
+    summary: Dict[str, float],
+    flag_breakdown_df: pd.DataFrame,
+    is_demo: bool = False,
+) -> Tuple[str, str]:
+    """Return a concise recommended action and one-line supporting evidence.
+
+    Rules weigh flag prevalence (share of closed tickets) so isolated flags do
+    not override widespread documentation gaps. Never implies documentation
+    proves field resolution or fraud.
+    """
+    if is_demo:
+        return (
+            "In real data, review closed tickets with missing, generic, or unresolved wording first.",
+            "Demo preview only — synthetic rows are for exploring this audit workflow, not operational action.",
+        )
+
+    closed_cnt = int(summary.get("closed_records", 0))
+    insuff_cnt = int(summary.get("insufficient_doc_records", 0))
+    insuff_pct = summary.get("insufficient_doc_rate_pct")
+    rated_closed_cnt = int(summary.get("rated_closed_records", 0))
+    neg_closed_cnt = int(summary.get("closed_negative_feedback_records", 0))
+    neg_closed_pct = summary.get("closed_feedback_mismatch_pct")
+
+    flag_counts: Dict[str, int] = {}
+    if flag_breakdown_df is not None and not flag_breakdown_df.empty:
+        flag_counts = dict(zip(flag_breakdown_df["flag_column"], flag_breakdown_df["count"]))
+    pending_cnt = int(flag_counts.get("flag_pending_work", 0))
+    unresolved_cnt = int(flag_counts.get("flag_explicit_unresolved", 0))
+
+    if closed_cnt <= 0:
+        return (
+            "No closed tickets are available to audit in this selection.",
+            "Expand the filters or date range to review closure documentation.",
+        )
+
+    unresolved_pct = safe_pct(unresolved_cnt, closed_cnt)
+    pending_pct = safe_pct(pending_cnt, closed_cnt)
+    has_high_docs_gap = pd.notna(insuff_pct) and float(insuff_pct) >= 50.0
+    has_moderate_docs_gap = pd.notna(insuff_pct) and float(insuff_pct) >= 25.0
+    has_neg_feedback = (
+        rated_closed_cnt >= 30
+        and pd.notna(neg_closed_pct)
+        and float(neg_closed_pct) >= 25.0
+    )
+
+    if unresolved_pct >= 5.0:
+        action = (
+            "Prioritize reviewing closed tickets with unresolved wording, "
+            "then sample short or generic closure notes."
+            if has_high_docs_gap
+            else "Prioritize reviewing closed tickets whose remarks still indicate unresolved work."
+        )
+    elif pending_pct >= 5.0:
+        action = (
+            "Prioritize reviewing closed tickets mentioning pending work, "
+            "then spot-check short or generic closure notes."
+            if has_high_docs_gap
+            else "Prioritize reviewing closed tickets whose notes still mention pending work."
+        )
+    elif has_high_docs_gap:
+        spot_parts: List[str] = []
+        if unresolved_cnt > 0:
+            spot_parts.append("unresolved wording")
+        if pending_cnt > 0:
+            spot_parts.append("pending wording")
+        if spot_parts:
+            spot_clause = " Also spot-check flagged tickets with " + " or ".join(spot_parts) + "."
+        else:
+            spot_clause = ""
+        action = (
+            "Sample closed tickets with missing or generic notes and encourage "
+            "specific closure descriptions (action taken and current status)."
+            + spot_clause
+        )
+    elif has_neg_feedback:
+        action = (
+            "Review low-rated closed tickets alongside their closure notes "
+            "to understand why citizens rated those closures 1–2 stars."
+        )
+    elif unresolved_pct >= 1.0 or pending_pct >= 1.0:
+        action = (
+            "Spot-check closed tickets with unresolved or pending wording "
+            "and monitor whether the share grows."
+        )
+    elif has_moderate_docs_gap:
+        action = (
+            "Spot-check short or generic closure notes and reinforce "
+            "consistent documentation standards."
+        )
+    elif unresolved_cnt > 0 or pending_cnt > 0:
+        flagged_n = unresolved_cnt + pending_cnt
+        if flagged_n == 1:
+            action = (
+                "Spot-check the 1 closed ticket with unresolved or pending "
+                "wording during routine reviews."
+            )
+        else:
+            action = (
+                f"Spot-check the {flagged_n:,} closed tickets with unresolved or pending "
+                "wording during routine reviews."
+            )
+    else:
+        action = "Continue periodic spot-checks of closure notes and maintain current note detail."
+
+    evidence_parts: List[str] = []
+    if unresolved_cnt > 0:
+        evidence_parts.append(f"{unresolved_cnt:,} unresolved-wording ({unresolved_pct:.2f}%)")
+    if pending_cnt > 0:
+        evidence_parts.append(f"{pending_cnt:,} pending-wording ({pending_pct:.1f}%)")
+    if insuff_cnt > 0:
+        insuff_val = float(insuff_pct) if pd.notna(insuff_pct) else safe_pct(insuff_cnt, closed_cnt)
+        evidence_parts.append(f"{insuff_cnt:,} limited-doc ({insuff_val:.1f}%)")
+    if rated_closed_cnt >= 30 and pd.notna(neg_closed_pct):
+        evidence_parts.append(
+            f"{neg_closed_cnt:,} of {rated_closed_cnt:,} rated closed scored 1–2 stars"
+        )
+    elif rated_closed_cnt > 0:
+        evidence_parts.append(f"small rated closed sample ({rated_closed_cnt:,})")
+    else:
+        evidence_parts.append("no rated closed tickets")
+
+    evidence = "Based on: " + " · ".join(evidence_parts) + "."
+    return action, evidence
+
+
+def _render_exec_verify_subtitle(summary: Dict[str, float]) -> str:
+    """Build one honest dynamic conclusion comparing closure rate and limited docs."""
+    closure_pct = summary.get("closure_rate_pct")
+    insuff_pct = summary.get("insufficient_doc_rate_pct")
+    closed_cnt = int(summary.get("closed_records", 0))
+    total_cnt = int(summary.get("total_records", 0))
+
+    if total_cnt <= 0:
+        return "No complaints match the current selection."
+    if closed_cnt <= 0 or pd.isna(insuff_pct):
+        return f"{_fmt_exec_pct(closure_pct)} were marked closed or resolved, with no closed tickets available to score remarks."
+    return (
+        f"{_fmt_exec_pct(closure_pct)} of complaints were marked closed or resolved, "
+        f"yet {_fmt_exec_pct(insuff_pct)} of closed tickets had limited documentation."
+    )
+
+
+def _render_executive_verify(df: pd.DataFrame, is_demo: bool) -> None:
+    """Render the minimal, story-driven Executive view for 02 Verify."""
+    meta = _get_filter_metadata(df, is_demo=is_demo)
+    combos: pd.DataFrame = meta["combos"]
+    min_date = meta["min_date"]
+    max_date = meta["max_date"]
+
+    zone_options = (
+        ["All Zones"] + sorted(combos[config.COL_ZONE].unique().tolist())
+        if not combos.empty and config.COL_ZONE in combos.columns
+        else ["All Zones"]
+    )
+    cat_options = (
+        ["All Categories"] + sorted(combos[config.COL_CATEGORY].unique().tolist())
+        if not combos.empty and config.COL_CATEGORY in combos.columns
+        else ["All Categories"]
+    )
+
+    header_slot = st.empty()
+    meta_left, meta_right = st.columns([5.0, 1.3], gap="small", vertical_alignment="center")
+    with meta_right:
+        with st.popover("Filters", help="Filter zone, ward, category, or date range", width="stretch"):
+            zone, ward, category, date_val = _render_verify_filters(
+                combos, zone_options, cat_options, min_date, max_date
+            )
+
+    start_date, end_date = _parse_date_range(date_val)
+    if start_date is not None and end_date is not None and start_date > end_date:
+        with header_slot:
+            render_story_header("02 / 05 · VERIFY", "What do closure records actually tell us?")
+        st.warning("Start date is after end date. Please choose a valid date range.")
+        render_investigation_transition("resolution_audit")
+        return
+
+    active_subcategory, scope_caption = _resolve_active_subcategory(
+        zone, ward, category, start_date, end_date
+    )
+
+    if zone == "All Zones":
+        loc_scope = "Citywide"
+    elif ward == "All Wards":
+        loc_scope = f"{zone.title()} Zone"
+    else:
+        loc_scope = f"{ward.title()} ({zone.title()} Zone)"
+    if active_subcategory:
+        issue_scope = active_subcategory.title()
+    elif category != "All Categories":
+        issue_scope = category.title()
+    else:
+        issue_scope = "All Categories"
+
+    with meta_left:
+        if start_date and end_date:
+            st.html(
+                f'<div class="ca-find-period">{escape(format_date_range(start_date, end_date))} · '
+                f'{escape(loc_scope)} · {escape(issue_scope)}</div>'
+            )
+
+    if scope_caption and not scope_caption.startswith("Scope: Exact case match"):
+        st.caption(scope_caption)
+
+    with st.spinner("Auditing closure remarks and feedback signals..."):
+        result = _get_cached_analysis(
+            df,
+            is_demo=is_demo,
+            zone=zone,
+            ward=ward,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+            subcategory=active_subcategory,
+        )
+
+    audited_df: pd.DataFrame = result["audited_df"]
+    summary: Dict[str, float] = result["summary"]
+    rating_dist_df: pd.DataFrame = result["rating_distribution_df"]
+    flag_breakdown_df: pd.DataFrame = result["flag_breakdown_df"]
+    ward_ranking_df: pd.DataFrame = result["ward_ranking_df"]
+    monthly_trends_df: pd.DataFrame = result["monthly_trends_df"]
+
+    with header_slot:
+        render_story_header(
+            "02 / 05 · VERIFY",
+            "What do closure records actually tell us?",
+            _render_exec_verify_subtitle(summary),
+        )
+
+    if is_demo:
+        st.info(
+            "Demo Mode: Showing 60 synthetic sample rows for illustration only. "
+            "These closure and documentation numbers do not reflect real municipal records."
+        )
+
+    if audited_df.empty:
+        if active_subcategory:
+            render_simple_empty_state(
+                f"No complaints matched '{active_subcategory}' for the selected filters. A broader category is not substituted."
+            )
+        else:
+            render_simple_empty_state("No complaints match the selected filters.")
+        render_investigation_transition("resolution_audit")
+        return
+
+    total_cnt = int(summary.get("total_records", 0))
+    closed_cnt = int(summary.get("closed_records", 0))
+    resolved_cnt = int(summary.get("resolved_records", 0))
+    closed_or_resolved = closed_cnt + resolved_cnt
+    insuff_cnt = int(summary.get("insufficient_doc_records", 0))
+    rated_cnt = int(summary.get("rated_records", 0))
+
+    # Three minimal KPIs: green, amber, blue
+    render_minimal_kpi_row(
+        [
+            {
+                "label": "Closed or Resolved",
+                "value": _fmt_exec_pct(summary.get("closure_rate_pct")),
+                "caption": f"{closed_or_resolved:,} of {total_cnt:,} complaints" if total_cnt > 0 else "No complaints",
+                "severity": "low",
+            },
+            {
+                "label": "Limited Closure Documentation",
+                "value": _fmt_exec_pct(summary.get("insufficient_doc_rate_pct")),
+                "caption": f"{insuff_cnt:,} of {closed_cnt:,} closed tickets" if closed_cnt > 0 else "No closed tickets",
+                "severity": "moderate",
+            },
+            {
+                "label": "Citizen Rating Coverage",
+                "value": _fmt_exec_pct(summary.get("rating_coverage_pct")),
+                "caption": f"{rated_cnt:,} of {total_cnt:,} complaints" if total_cnt > 0 else "No complaints",
+                "severity": "info",
+            },
+        ]
+    )
+
+    # Primary visualization: compact 100% horizontal stacked documentation bar
+    st.html('<div class="ca-section-label">HOW DETAILED WERE THE CLOSURE NOTES?</div>')
+    tier_items, scored_closed = _build_dqi_tier_counts(audited_df)
+    with st.container(border=True):
+        if scored_closed > 0:
+            dqi_bar = _build_dqi_stacked_bar(tier_items, scored_closed)
+            render_chart_or_empty(dqi_bar, empty_title="No closed tickets to score", height_px=68)
+            grid_items = "".join(
+                f'<div class="ca-dqi-item">'
+                f'<span class="ca-dqi-item-head">'
+                f'<span class="ca-sev-dot" style="background-color: {item["color"]}; margin-right: 0;"></span>'
+                f'{escape(item["label"])}</span>'
+                f'<span class="ca-dqi-item-val">{item["count"]:,} ({item["pct"]:.1f}%)</span>'
+                f"</div>"
+                for item in tier_items
+            )
+            st.html(_compact_html(f'<div class="ca-dqi-grid">{grid_items}</div>'))
+        else:
+            render_simple_empty_state("No closed tickets have scorable closure notes in this selection.")
+
+    if scored_closed > 0:
+        good_cnt = tier_items[2]["count"] + tier_items[3]["count"]
+        if good_cnt == 0:
+            note_text = "No closed tickets included moderate or detailed notes."
+        elif good_cnt == scored_closed:
+            note_text = "All closed tickets included moderate or detailed notes."
+        elif good_cnt < scored_closed / 2:
+            note_text = f"Only {good_cnt:,} of {scored_closed:,} closed tickets included moderate or detailed notes."
+        else:
+            note_text = f"Most closed tickets ({good_cnt:,} of {scored_closed:,}) included moderate or detailed notes."
+        st.html(f'<div class="ca-cal-note">{escape(note_text)}</div>')
+
+        action_text, action_evidence = _build_exec_recommendation(
+            summary, flag_breakdown_df, is_demo=is_demo
+        )
+        if is_demo or int(summary.get("closed_records", 0)) <= 0:
+            rec_sev = "neutral"
+        elif float(summary.get("insufficient_doc_rate_pct") or 0.0) >= 50.0:
+            rec_sev = "caution"
+        elif action_text.startswith(("Prioritize", "Review low-rated", "Spot-check")):
+            rec_sev = "caution"
+        else:
+            rec_sev = "info"
+        render_recommended_action(action_text, evidence=action_evidence, severity=rec_sev)
+    st.html(
+        '<div class="ca-find-limitation">'
+        "Closure notes measure text detail only — they do not prove whether field work succeeded or failed. "
+        "Missing citizen ratings are never treated as negative."
+        "</div>"
+    )
+
+    # Guided transition before optional detailed sections
+    render_investigation_transition("resolution_audit")
+
+    # Secondary progressive-disclosure expanders (flat, all collapsed by default)
+    rated_closed_cnt = int(summary.get("rated_closed_records", 0))
+    neg_closed_cnt = int(summary.get("closed_negative_feedback_records", 0))
+    neg_closed_pct = summary.get("closed_feedback_mismatch_pct")
+    rating_cov_pct = summary.get("rating_coverage_pct")
+    unique_flagged = int(summary.get("flagged_records", 0))
+    unique_flag_pct = summary.get("flag_rate_pct")
+
+    with st.expander("Explore citizen feedback", expanded=False):
+        neg_text = (
+            f"{neg_closed_cnt:,} of {rated_closed_cnt:,} ({float(neg_closed_pct):.1f}%)"
+            if rated_closed_cnt > 0 and pd.notna(neg_closed_pct)
+            else "0 of 0 (N/A)"
+        )
+        st.caption(
+            f"**Rated complaints:** {rated_cnt:,} of {total_cnt:,} ({_fmt_exec_pct(rating_cov_pct)}) · "
+            f"**Negative ratings (1–2 stars, rated closed):** {neg_text}"
+        )
+        if pd.notna(rating_cov_pct) and float(rating_cov_pct) < 25.0:
+            st.caption(
+                "Rating coverage is limited, so scores reflect only a small subset of citizens; "
+                "missing ratings are never treated as satisfaction."
+            )
+        else:
+            st.caption(
+                "Scores reflect only rated complaints; missing ratings are never treated as satisfaction."
+            )
+        rating_mode = st.segmented_control(
+            "Rating View",
+            options=["Rated (1–5)", "Include Missing"],
+            default="Rated (1–5)",
+            label_visibility="collapsed",
+            key="ra_rating_view",
+        )
+        plot_ratings = (
+            rating_dist_df
+            if rating_mode == "Include Missing"
+            else rating_dist_df[rating_dist_df["rating_bucket"] != "Missing / Unrated"]
+        )
+        render_chart_or_empty(
+            build_bar_chart(
+                plot_ratings,
+                x_col="rating_bucket",
+                y_col="count",
+                color_col="rating_bucket",
+                color_map={
+                    "5": THEME["risk_low"],
+                    "4": THEME["accent"],
+                    "3": THEME["text_secondary"],
+                    "2": THEME["risk_moderate"],
+                    "1": THEME["risk_critical"],
+                    "Missing / Unrated": THEME["text_muted"],
+                },
+                height=240,
+                x_title="Citizen Rating Bucket",
+                y_title="Tickets",
+            ),
+            empty_title="No citizen ratings in selected scope",
+        )
+
+    with st.expander("Review closure flags", expanded=False):
+        st.caption(
+            f"**Unique flagged closed tickets:** {unique_flagged:,} of {closed_cnt:,} "
+            f"({_fmt_exec_pct(unique_flag_pct)})."
+        )
+        st.caption(
+            "Flags can overlap: one closed ticket can trigger multiple flags, so bar totals may exceed the unique count."
+        )
+        indep_flags = flag_breakdown_df[
+            ~flag_breakdown_df["flag_column"].isin({"audit_flag", "has_mixed_signal"})
+        ].copy()
+        render_chart_or_empty(
+            build_horizontal_bar_chart(
+                indep_flags,
+                label_col="flag_name",
+                value_col="count",
+                bar_color=THEME["risk_moderate"],
+                height=240,
+                x_title="Closed Tickets",
+            ),
+            empty_title="No closed-ticket flags available",
+        )
+
+    with st.expander("Track documentation over time", expanded=False):
+        trend_metric = st.selectbox(
+            "Trend Metric",
+            options=list(_TREND_METRICS.keys()),
+            index=1,
+            key="ra_trend_metric",
+        )
+        render_chart_or_empty(
+            _build_trend_chart(monthly_trends_df, trend_metric),
+            empty_title="Insufficient data for selected trend",
+            empty_message="Closed dissatisfaction is suppressed when fewer than 50 rated closed tickets exist in a month.",
+        )
+
+    if len(ward_ranking_df) >= 2:
+        with st.expander("Compare wards", expanded=False):
+            fb_wards = ward_ranking_df[ward_ranking_df["scoring_basis"] == _FEEDBACK_BASIS_LABEL]
+            rm_wards = ward_ranking_df[ward_ranking_df["scoring_basis"] == _REMARKS_ONLY_BASIS_LABEL]
+            basis_choice = st.segmented_control(
+                "Priority Scoring Cohort",
+                options=[
+                    f"Feedback + Remarks ({len(fb_wards)})",
+                    f"Remarks Only ({len(rm_wards)})",
+                ],
+                default=f"Feedback + Remarks ({len(fb_wards)})" if not fb_wards.empty else f"Remarks Only ({len(rm_wards)})",
+                label_visibility="collapsed",
+                key="ra_priority_cohort",
+            )
+            active_wards = (
+                fb_wards.copy()
+                if (basis_choice and basis_choice.startswith("Feedback + Remarks"))
+                else rm_wards.copy()
+            )
+            if not active_wards.empty:
+                active_wards = active_wards.reset_index(drop=True)
+                active_wards["priority_rank"] = active_wards.index + 1
+            render_data_table(
+                _format_ward_table(active_wards.head(_DEFAULT_WARD_ROWS)),
+                empty_title="No wards meet the minimum threshold in this cohort",
+            )
+
+    with st.expander("Review flagged complaints", expanded=False):
+        selected_flag_label = st.selectbox(
+            "Select Audit Flag",
+            options=list(_FLAG_SELECTOR_MAP.keys()),
+            key="ra_explorer_flag",
+        )
+        flag_col = _FLAG_SELECTOR_MAP[selected_flag_label]
+        explorer_df, total_matches = _build_explorer_table(audited_df, flag_col)
+        if total_matches > 0:
+            st.caption(
+                f"Showing **{len(explorer_df):,}** of **{total_matches:,}** matching closed tickets "
+                "(no raw remarks or staff names shown)."
+            )
+        render_data_table(
+            explorer_df,
+            empty_title="No matching flagged tickets",
+        )
+
+    render_how_calculated(
+        [
+            "**Closure Rate:** `(closed + resolved) ÷ all complaints × 100`.",
+            "**Documentation tiers (closed tickets only):** `0` Missing/punctuation, `25` Short or generic (<8 chars, short Kannada-only exempt), `60` Moderate (8–24 chars), `100` Detailed (25+ chars).",
+            "**Rating Coverage:** Complaints with a valid 1–5 rating divided by all complaints.",
+        ],
+        limitations=[
+            "Documentation detail measures text length/specificity only — not actual field repair quality.",
+            "Citizen ratings are heavily skewed toward one mobile app and absent in Oct–Dec 2026.",
+            "Flags identify records worth reviewing; they do not prove fraud or misconduct.",
+        ],
+        title="How is documentation assessed?",
+    )
+
+
 def render(df: Optional[pd.DataFrame] = None) -> None:
-    """Render the Resolution Quality & Remarks Auditor page."""
+    """Route 02 Verify between minimal Executive view (default) and full Analyst view."""
+    if get_view_mode() != "Analyst":
+        is_demo = bool(st.session_state.get("use_demo_dataset", False))
+        if df is None or df.empty:
+            render_story_header("02 / 05 · VERIFY", "What do closure records actually tell us?")
+            render_simple_empty_state(
+                "Load cleaned_data.csv or toggle Demo Mode in Settings to inspect this view."
+            )
+            render_investigation_transition("resolution_audit")
+            return
+        _render_executive_verify(df, is_demo=is_demo)
+        return
+
+    _render_analyst_verify(df)
+
+
+def _render_analyst_verify(df: Optional[pd.DataFrame] = None) -> None:
+    """Render the full Analyst Resolution Quality & Remarks Auditor page."""
     spec = PAGE_MAP["resolution_audit"]
     is_demo = bool(st.session_state.get("use_demo_dataset", False))
     is_live = df is not None and not df.empty
@@ -598,9 +1322,10 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
             category = st.selectbox("Category", cat_options, key="ra_category")
         with c4:
             if min_date is not None and max_date is not None:
+                if "ra_date_range" not in st.session_state:
+                    st.session_state["ra_date_range"] = (min_date, max_date)
                 date_val = st.date_input(
                     "Date Range",
-                    value=(min_date, max_date),
                     min_value=min_date,
                     max_value=max_date,
                     key="ra_date_range",
@@ -630,6 +1355,35 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
         st.warning("Start date is after end date. Please choose a valid date range.")
         return
 
+    # Determine exact subcategory scope during active investigation.
+    active_subcategory = ""
+    if is_investigation_active():
+        inv_ctx = get_investigation_context()
+        ctx_zone = str(inv_ctx.get("zone", "")).strip().lower()
+        ctx_ward = str(inv_ctx.get("ward", "")).strip().lower()
+        ctx_cat = str(inv_ctx.get("category", "")).strip().lower()
+        ctx_subcat = str(inv_ctx.get("subcategory", "")).strip()
+
+        matches_case = (
+            str(zone).strip().lower() == ctx_zone
+            and str(ward).strip().lower() == ctx_ward
+            and str(category).strip().lower() == ctx_cat
+        )
+        if not matches_case:
+            render_filter_mismatch_notice(current_zone=zone, current_ward=ward, current_category=category)
+            if ctx_subcat:
+                st.caption("Subcategory scoping is paused while manual filters differ from the active case.")
+        elif ctx_subcat:
+            active_subcategory = ctx_subcat
+            st.caption(
+                f"Scope: Exact case match — **{ward.title()}** ({zone.title()} Zone) · "
+                f"**{ctx_subcat.title()}** ({start_date} to {end_date})."
+            )
+        else:
+            st.caption(
+                f"Scope note: No subcategory in active case — auditing all **{category.title()}** complaints."
+            )
+
     with st.spinner("Auditing closure remarks and feedback signals..."):
         result = _get_cached_analysis(
             df,
@@ -639,6 +1393,7 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
             category=category,
             start_date=start_date,
             end_date=end_date,
+            subcategory=active_subcategory,
         )
 
     audited_df: pd.DataFrame = result["audited_df"]
@@ -649,11 +1404,19 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
     monthly_trends_df: pd.DataFrame = result["monthly_trends_df"]
 
     if audited_df.empty:
-        render_empty_state(
-            "No records match the selected filters",
-            "Broaden the Zone, Ward, Category, or Date Range filters to view audit metrics.",
-            min_height_px=220,
-        )
+        if active_subcategory:
+            render_empty_state(
+                "No records match the investigated subcategory",
+                f"No complaints matched '{active_subcategory}' for the selected Zone, Ward, Category, and Date Range. A broader category is not substituted.",
+                min_height_px=220,
+            )
+        else:
+            render_empty_state(
+                "No records match the selected filters",
+                "Broaden the Zone, Ward, Category, or Date Range filters to view audit metrics.",
+                min_height_px=220,
+            )
+        render_investigation_transition("resolution_audit")
         return
 
     # KPI Row
@@ -818,7 +1581,7 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
                     "3": THEME["text_secondary"],
                     "2": THEME["risk_moderate"],
                     "1": THEME["risk_critical"],
-                    "Missing / Unrated": "#94A3B8",
+                    "Missing / Unrated": THEME["text_muted"],
                 },
                 height=275,
                 x_title="Citizen Rating Bucket",
@@ -873,6 +1636,9 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
             )
             tr_insight, tr_helps, tr_action = _explain_audit_trend(monthly_trends_df, trend_metric)
             render_chart_explanation(tr_insight, tr_helps, tr_action)
+
+    # Guided transition after primary audit charts (before ward table & ticket explorer)
+    render_investigation_transition("resolution_audit")
 
     # Ward Investigation Priority
     st.markdown("<div style='height: 0.9rem;'></div>", unsafe_allow_html=True)

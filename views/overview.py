@@ -7,7 +7,12 @@ import pandas as pd
 import streamlit as st
 
 import config
-from components.cards import render_findings_list, render_kpi_row, render_panel_header
+from components.cards import (
+    render_findings_list,
+    render_kpi_row,
+    render_minimal_kpi_row,
+    render_panel_header,
+)
 from components.charts import (
     build_heatmap,
     build_horizontal_bar_chart,
@@ -15,19 +20,42 @@ from components.charts import (
     render_chart_or_empty,
 )
 from components.demo_data import get_chronic_loop_demo_data, get_overview_demo_data
-from components.explain import render_chart_explanation, render_how_calculated, safe_pct
+from components.explain import (
+    get_issue_limitation,
+    humanize_issue_label,
+    render_chart_explanation,
+    render_how_calculated,
+    safe_pct,
+)
 from components.icons import get_icon_svg
-from components.placeholders import render_gis_placeholder, render_methodology_section
+from components.layout import (
+    format_month_range,
+    get_view_mode,
+    navigate_investigation,
+    start_investigation,
+)
+from components.placeholders import (
+    render_gis_placeholder,
+    render_methodology_section,
+    render_simple_empty_state,
+)
 from config import ANALYTICAL_MODULES, THEME
-from src.chronic_loop import detect_chronic_loops, estimate_loop_waste
+from src.chronic_loop import (
+    analyze_chronic_loops,
+    detect_chronic_loops,
+    estimate_loop_waste,
+)
 from src.resolution_auditor import audit_resolution_remarks, summarize_audit_results
+
+try:
+    import plotly.graph_objects as go
+except ImportError:  # pragma: no cover
+    go = None  # type: ignore[assignment]
 
 
 def _navigate_to(page_key: str) -> None:
-    """Switch active page via session state and query params."""
-    st.session_state["active_page"] = page_key
-    st.query_params["page"] = page_key
-    st.rerun()
+    """Switch active page via shared investigation-aware navigation helper."""
+    navigate_investigation(page_key)
 
 
 def _explain_heatmap(heatmap_df: Optional[pd.DataFrame], is_live: bool) -> Tuple[str, str, str]:
@@ -281,7 +309,7 @@ def _render_hero_section(is_live: bool, record_count: int) -> None:
             <section class="ca-hero">
                 <div class="ca-hero-content">
                     <div class="ca-hero-eyebrow">
-                        {get_icon_svg("grid", color="#2563EB", size=13)}
+                        {get_icon_svg("grid", color=THEME["accent"], size=13)}
                         <span>MUNICIPAL DECISION-SUPPORT PLATFORM</span>
                     </div>
                     <h1 class="ca-hero-title">From Citizen Grievances to Actionable Audits.</h1>
@@ -321,7 +349,7 @@ def _render_module_previews() -> None:
     for idx, mod in enumerate(ANALYTICAL_MODULES):
         card_cls = "ca-mod-card ca-mod-card--hero" if mod.is_hero_module else "ca-mod-card"
         icon_html = get_icon_svg(
-            mod.icon_key, color="#2563EB" if mod.is_hero_module else "#64748B", size=16
+            mod.icon_key, color=THEME["accent"] if mod.is_hero_module else THEME["text_secondary"], size=16
         )
         with cols[idx]:
             st.html(
@@ -349,9 +377,408 @@ def _render_module_previews() -> None:
                 _navigate_to(mod.key)
 
 
-def render(df: Optional[pd.DataFrame] = None) -> None:
-    """Render the clean light Intelligence Overview dashboard."""
-    is_demo = bool(st.session_state.get("use_demo_dataset", False))
+def _fmt_exec_pct(value: Any) -> str:
+    """Format a percentage for Executive KPIs, or return 'Unavailable' if missing."""
+    if value is None or pd.isna(value):
+        return "Unavailable"
+    return f"{float(value):.1f}%"
+
+
+def _get_period_label(df: pd.DataFrame) -> str:
+    """Return a short historical date range label from Grievance Date, or empty string."""
+    if config.COL_CREATED_AT not in df.columns:
+        return ""
+    dates = pd.to_datetime(df[config.COL_CREATED_AT], errors="coerce").dropna()
+    if dates.empty:
+        return ""
+    start_str = dates.min().strftime("%b %Y")
+    end_str = dates.max().strftime("%b %Y")
+    if start_str == end_str:
+        return start_str
+    return f"{start_str} – {end_str}"
+
+
+def _format_month_short(ym_str: str) -> str:
+    """Convert 'YYYY-MM' into a compact chart tick label like 'Dec 25'."""
+    try:
+        return pd.Period(str(ym_str), freq="M").strftime("%b %y")
+    except Exception:
+        return str(ym_str)
+
+
+def _format_month_full(ym_str: str) -> str:
+    """Convert 'YYYY-MM' into a readable period label like 'Dec 2025'."""
+    try:
+        return pd.Period(str(ym_str), freq="M").strftime("%b %Y")
+    except Exception:
+        return str(ym_str)
+
+
+def _select_priority_issue(ranking_df: pd.DataFrame) -> Optional[pd.Series]:
+    """Select the highest-ranked recurring issue with sufficient historical coverage."""
+    if ranking_df is None or ranking_df.empty:
+        return None
+    if "recurring_months" not in ranking_df.columns:
+        return None
+
+    eligible = ranking_df[ranking_df["recurring_months"] >= 1]
+    if "limited_history" in eligible.columns:
+        eligible = eligible[~eligible["limited_history"].fillna(True).astype(bool)]
+    if eligible.empty:
+        return None
+    return eligible.iloc[0]
+
+
+def _build_priority_monthly_chart(monthly_trend_df: pd.DataFrame) -> Optional["go.Figure"]:
+    """Build a minimal monthly bar chart (includes zero months, no gridlines/legend/titles)."""
+    if go is None or monthly_trend_df is None or monthly_trend_df.empty:
+        return None
+
+    labels = [_format_month_short(m) for m in monthly_trend_df["year_month"].tolist()]
+    counts = [int(v) for v in monthly_trend_df["total_complaints"].tolist()]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=labels,
+                y=counts,
+                marker=dict(color=THEME["accent"], line=dict(width=0)),
+                hovertemplate="<b>%{x}</b><br>%{y:,} reports<extra></extra>",
+            )
+        ]
+    )
+    fig.update_layout(
+        height=165,
+        margin=dict(l=4, r=4, t=4, b=4),
+        paper_bgcolor=THEME["bg_card"],
+        plot_bgcolor=THEME["bg_card"],
+        showlegend=False,
+        bargap=0.35,
+        hoverlabel=dict(
+            bgcolor=THEME["bg_main"],
+            bordercolor=THEME["border_hover"],
+            font=dict(size=12, color=THEME["text_primary"]),
+        ),
+    )
+    fig.update_xaxes(
+        showgrid=False,
+        zeroline=False,
+        showline=True,
+        linecolor=THEME["border"],
+        title="",
+        tickfont=dict(size=10.5, color=THEME["text_secondary"]),
+    )
+    fig.update_yaxes(
+        showgrid=False,
+        zeroline=False,
+        showline=False,
+        showticklabels=False,
+        title="",
+    )
+    return fig
+
+
+def _count_calendar_days(start_month: Optional[str], end_month: Optional[str]) -> int:
+    """Count exact calendar days between two YYYY-MM months inclusive (leap-year safe)."""
+    if not start_month or not end_month:
+        return 0
+    try:
+        periods = pd.period_range(start=str(start_month), end=str(end_month), freq="M")
+    except Exception:
+        return 0
+    return int(sum(p.days_in_month for p in periods))
+
+
+def _build_priority_headline(
+    ward_display: str,
+    subcategory: str,
+    active_months: int,
+    recurring_months: int,
+    sel_months: int,
+) -> str:
+    """Build a natural dynamic headline supported by actual recurrence data."""
+    issue_phrase = humanize_issue_label(subcategory)
+    if sel_months > 0 and active_months == sel_months and recurring_months == sel_months:
+        return f"{ward_display} reported {issue_phrase} every month."
+    if sel_months > 0 and recurring_months >= 1:
+        return f"{ward_display} reported {issue_phrase} in {recurring_months} of {sel_months} months."
+    return f"{ward_display} recorded repeated {issue_phrase}."
+
+
+def _build_days_takeaway(
+    unique_days: int,
+    start_month: Optional[str],
+    end_month: Optional[str],
+) -> str:
+    """Generate a natural takeaway from reporting days vs exact calendar days."""
+    total_days = _count_calendar_days(start_month, end_month)
+    if total_days <= 0:
+        return "Complaints appeared repeatedly across the analysed period."
+
+    pct = (float(unique_days) / float(total_days)) * 100.0
+    if pct >= 97.0:
+        return f"Complaints were recorded on {pct:.1f}% of days in this period."
+    if abs(pct - 90.0) <= 3.0:
+        return "Complaints were recorded on nearly 9 out of every 10 days."
+    if pct >= 70.0 or pct <= 20.0:
+        return f"Complaints were recorded on {pct:.0f}% of days in this period."
+    tenths = round(pct / 10.0)
+    if abs(pct - tenths * 10.0) <= 2.5 and 1 <= tenths <= 9:
+        return f"Complaints were recorded on about {tenths} out of every 10 days."
+    return f"Complaints were recorded on {pct:.0f}% of days in this period."
+
+
+def _render_priority_investigation_card(df: pd.DataFrame, is_demo: bool) -> None:
+    """Render the single primary Priority Investigation card on the Executive homepage."""
+    analysis = analyze_chronic_loops(df)
+    summary = analysis["summary"]
+    ranking_df = analysis["ranking_df"]
+
+    start_m = summary.get("selected_start_month")
+    end_m = summary.get("selected_end_month")
+    sel_months = int(summary.get("selected_complete_months", 0))
+    period_text = format_month_range(start_m, end_m)
+
+    top_row = _select_priority_issue(ranking_df) if sel_months > 0 else None
+
+    with st.container(border=True):
+        st.html(
+            _compact_html(
+                f"""
+                <div class="ca-priority-top">
+                    <span class="ca-priority-label">PRIORITY INVESTIGATION</span>
+                    <span class="ca-priority-period">{escape(period_text)}</span>
+                </div>
+                """
+            )
+        )
+
+        if top_row is None:
+            if sel_months == 0:
+                msg = (
+                    "Not enough complete calendar months to identify a recurring issue."
+                    + (" Switch off Demo Mode in Settings to inspect historical records." if is_demo else "")
+                )
+            else:
+                msg = "No recurring issue met the minimum historical coverage criteria in this period."
+            render_simple_empty_state(msg)
+            return
+
+        zone = str(top_row[config.COL_ZONE])
+        ward = str(top_row[config.COL_WARD])
+        category = str(top_row[config.COL_CATEGORY])
+        subcategory = str(top_row[config.COL_SUBCATEGORY])
+        total_reports = int(top_row["total_complaints"])
+        unique_days = int(top_row["unique_days"])
+        recurring_months = int(top_row["recurring_months"])
+        active_months = int(top_row["active_months"])
+
+        # Reuse backend for this exact group's complete monthly activity (zeros included).
+        group_analysis = analyze_chronic_loops(
+            df,
+            zone=zone,
+            ward=ward,
+            category=category,
+            subcategory=subcategory,
+        )
+        group_trend_df = group_analysis["monthly_trend_df"]
+
+        ward_display = ward.strip().title()
+        zone_display = zone.strip().title()
+        cat_display = category.strip().title()
+        headline = _build_priority_headline(
+            ward_display=ward_display,
+            subcategory=subcategory,
+            active_months=active_months,
+            recurring_months=recurring_months,
+            sel_months=sel_months,
+        )
+
+        st.html(
+            _compact_html(
+                f"""
+                <h2 class="ca-priority-title">{escape(headline)}</h2>
+                <p class="ca-priority-loc">{escape(ward_display)} &middot; {escape(zone_display)} Zone</p>
+                <div class="ca-priority-stats">
+                    <span class="ca-inline-stat">
+                        <span class="ca-inline-stat-val">{total_reports:,}</span>
+                        <span class="ca-inline-stat-lbl">Complaints</span>
+                    </span>
+                    <span class="ca-inline-stat">
+                        <span class="ca-inline-stat-val">{unique_days:,}</span>
+                        <span class="ca-inline-stat-lbl">Days with Reports</span>
+                    </span>
+                    <span class="ca-inline-stat">
+                        <span class="ca-inline-stat-val">{recurring_months} / {sel_months}</span>
+                        <span class="ca-inline-stat-lbl">Recurring Months</span>
+                    </span>
+                </div>
+                """
+            )
+        )
+
+        bar_fig = _build_priority_monthly_chart(group_trend_df)
+        render_chart_or_empty(
+            bar_fig,
+            empty_title="Monthly activity unavailable",
+            empty_message="No complete monthly counts exist for this issue.",
+            height_px=150,
+        )
+
+        takeaway = _build_days_takeaway(unique_days, start_m, end_m)
+        limitation_text = get_issue_limitation(subcategory)
+        st.html(
+            _compact_html(
+                f"""
+                <p class="ca-priority-takeaway">{escape(takeaway)}</p>
+                <p class="ca-priority-note">{escape(limitation_text)}</p>
+                """
+            )
+        )
+
+        if st.button(
+            "Investigate Issue →",
+            key="exec_investigate_priority",
+            type="primary",
+        ):
+            dataset_mode = "demo" if is_demo else "real"
+            start_investigation(
+                zone=zone,
+                ward=ward,
+                category=category,
+                subcategory=subcategory,
+                start_month=start_m,
+                end_month=end_m,
+                selected_months=sel_months,
+                dataset_mode=dataset_mode,
+                initial_page="chronic_loop",
+            )
+            navigate_investigation("chronic_loop")
+
+
+def _render_executive_overview(df: Optional[pd.DataFrame], is_demo: bool) -> None:
+    """Render the minimal, story-driven Executive homepage (zero secondary charts or tables)."""
+    if df is None or df.empty:
+        st.html(
+            _compact_html(
+                """
+                <section class="ca-exec-hook">
+                    <h1 class="ca-exec-title">
+                        Are we closing complaints<br>
+                        or <span class="ca-hook-accent">solving problems?</span>
+                    </h1>
+                </section>
+                """
+            )
+        )
+        render_simple_empty_state(
+            "No grievance dataset loaded. Enable Demo Mode inside Settings to preview."
+        )
+        return
+
+    # Use existing Resolution Audit backend definitions directly (never hardcode metrics).
+    audited_df = audit_resolution_remarks(df)
+    summary = summarize_audit_results(audited_df)
+
+    total_records = int(summary.get("total_records", 0))
+    closed_count = int(summary.get("closed_records", 0))
+    resolved_count = int(summary.get("resolved_records", 0))
+    closed_or_resolved = closed_count + resolved_count
+    insufficient_doc_count = int(summary.get("insufficient_doc_records", 0))
+    rated_count = int(summary.get("rated_records", 0))
+
+    period_label = _get_period_label(df)
+    city_label = "Synthetic Demo" if is_demo else "Bengaluru"
+    dataset_noun = "sample records" if is_demo else "BBMP complaints"
+    subtitle_parts = [f"{total_records:,} {dataset_noun}", city_label]
+    if period_label:
+        subtitle_parts.append(period_label)
+    subtitle_text = " · ".join(subtitle_parts)
+
+    # Section 1 — Opening Hook
+    st.html(
+        _compact_html(
+            f"""
+            <section class="ca-exec-hook">
+                <h1 class="ca-exec-title">
+                    Are we closing complaints<br>
+                    or <span class="ca-hook-accent">solving problems?</span>
+                </h1>
+                <p class="ca-exec-subtitle">{escape(subtitle_text)}</p>
+            </section>
+            """
+        )
+    )
+
+    # Section 2 — The Contradiction (3 minimal KPIs: green, amber, blue)
+    closure_pct = summary.get("closure_rate_pct")
+    limited_doc_pct = summary.get("insufficient_doc_rate_pct")
+    rating_cov_pct = summary.get("rating_coverage_pct")
+
+    closure_caption = (
+        f"{closed_or_resolved:,} of {total_records:,} complaints"
+        if total_records > 0
+        else "No complaints available"
+    )
+    limited_doc_caption = (
+        f"{insufficient_doc_count:,} of {closed_count:,} closed tickets"
+        if closed_count > 0
+        else "No closed tickets available"
+    )
+    rating_caption = (
+        f"{rated_count:,} of {total_records:,} complaints"
+        if total_records > 0
+        else "No complaints available"
+    )
+
+    render_minimal_kpi_row(
+        [
+            {
+                "label": "Closed or Resolved",
+                "value": _fmt_exec_pct(closure_pct),
+                "caption": closure_caption,
+                "severity": "low",
+            },
+            {
+                "label": "Limited Closure Documentation",
+                "value": _fmt_exec_pct(limited_doc_pct),
+                "caption": limited_doc_caption,
+                "severity": "moderate",
+            },
+            {
+                "label": "Citizen Rating Coverage",
+                "value": _fmt_exec_pct(rating_cov_pct),
+                "caption": rating_caption,
+                "severity": "info",
+            },
+        ]
+    )
+
+    # Subtle takeaway + methodology popover (space below reserved for future Priority Investigation)
+    text_col, info_col = st.columns([11, 1], gap="small", vertical_alignment="center")
+    with text_col:
+        st.html(
+            '<div class="ca-exec-takeaway-row">'
+            "Closure statistics alone cannot verify resolution."
+            "</div>"
+        )
+    with info_col:
+        with st.popover("i", help="How these three figures are calculated"):
+            st.markdown(
+                "**Definitions (existing audit engine):**\n"
+                "- **Closed or Resolved:** `(closed + resolved) ÷ all complaints × 100`.\n"
+                "- **Limited Closure Documentation:** Closed tickets whose remark is missing, punctuation-only, generic boilerplate, or shorter than 8 characters (short Kannada-only remarks are exempt), divided by all `closed` tickets.\n"
+                "- **Citizen Rating Coverage:** Complaints with a valid numeric rating divided by all complaints. Missing ratings are never treated as negative.\n\n"
+                "*Limited documentation highlights records worth reviewing—it does not prove poor field work or fraud.*"
+            )
+
+    # Primary interactive element: single Priority Investigation card
+    st.html('<div class="ca-exec-future-space"></div>')
+    _render_priority_investigation_card(df, is_demo=is_demo)
+
+
+def _render_analyst_overview(df: Optional[pd.DataFrame], is_demo: bool) -> None:
+    """Render the full existing Analyst overview dashboard (all analytics preserved)."""
     is_live = df is not None and not df.empty
     data = _build_live_overview(df) if is_live else get_overview_demo_data()
     total_records = int(data.get("total_records", len(df) if is_live else 0))
@@ -390,7 +817,7 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
                     <div class="ca-spotlight-banner">
                         <div>
                             <div class="ca-spotlight-eyebrow">
-                                {get_icon_svg("loop", color="#2563EB", size=14)}
+                                {get_icon_svg("loop", color=THEME["accent"], size=14)}
                                 <span>MODULE 01 SPOTLIGHT · CHRONIC LOOPS</span>
                             </div>
                             <h2 class="ca-spotlight-title">Which ward-category issues keep coming back repeatedly?</h2>
@@ -579,3 +1006,12 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
             "CivicAudit AI is an independent hackathon prototype and is not officially affiliated with BBMP or any government authority.",
         ],
     )
+
+
+def render(df: Optional[pd.DataFrame] = None) -> None:
+    """Route Overview between minimal Executive view (default) and full Analyst view."""
+    is_demo = bool(st.session_state.get("use_demo_dataset", False))
+    if get_view_mode() == "Analyst":
+        _render_analyst_overview(df, is_demo=is_demo)
+    else:
+        _render_executive_overview(df, is_demo=is_demo)

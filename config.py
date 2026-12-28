@@ -24,7 +24,7 @@ COST_REFERENCE_PATH: Path = REFERENCE_DATA_DIR / "resolution_cost_benchmarks.csv
 # Application metadata
 APP_TITLE: str = "CivicAudit AI"
 APP_NAME: str = "CivicAudit AI"
-APP_SUBTITLE: str = "Municipal Intelligence Platform"
+APP_SUBTITLE: str = "Beyond Complaint Closure"
 APP_STATUS_LABEL: str = "Research Prototype"
 DATASET_LABEL: str = "BBMP Grievance Dataset"
 EXPECTED_RECORD_COUNT: int = 1_315_533
@@ -213,28 +213,30 @@ class PageSpec:
     icon_key: str
     module_num: Optional[str] = None
     is_hero_module: bool = False
+    tooltip: str = ""
+    in_more_menu: bool = False
 
 
-# Professional light government intelligence palette
+# Minimal dark municipal intelligence palette
 THEME: Dict[str, str] = {
-    "bg_main": "#F8FAFC",
-    "bg_surface": "#F1F5F9",
-    "bg_card": "#FFFFFF",
-    "bg_secondary": "#F1F5F9",
-    "bg_elevated": "#E2E8F0",
-    "border": "#E2E8F0",
-    "border_subtle": "#E2E8F0",
-    "border_hover": "#CBD5E1",
-    "primary_navy": "#0F172A",
-    "accent": "#2563EB",
-    "accent_muted": "#1D4ED8",
-    "accent_soft": "rgba(37, 99, 235, 0.10)",
-    "text_primary": "#0F172A",
-    "text_secondary": "#64748B",
-    "text_muted": "#64748B",
-    "risk_critical": "#DC2626",
-    "risk_moderate": "#D97706",
-    "risk_low": "#059669",
+    "bg_main": "#0B1120",
+    "bg_surface": "#162236",
+    "bg_card": "#111C2E",
+    "bg_secondary": "#162236",
+    "bg_elevated": "#1E2D45",
+    "border": "#1E2D45",
+    "border_subtle": "#1E2D45",
+    "border_hover": "#2E4263",
+    "primary_navy": "#0B1120",
+    "accent": "#38BDF8",
+    "accent_muted": "#0EA5E9",
+    "accent_soft": "rgba(56, 189, 248, 0.12)",
+    "text_primary": "#F1F5F9",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#94A3B8",
+    "risk_critical": "#F87171",
+    "risk_moderate": "#FBBF24",
+    "risk_low": "#34D399",
 }
 
 SEVERITY_COLORS: Dict[str, str] = {
@@ -250,51 +252,57 @@ SEVERITY_COLORS: Dict[str, str] = {
 PAGES: List[PageSpec] = [
     PageSpec(
         key="overview",
-        label="Overview",
+        label="Home",
         title="Intelligence Overview",
         subtitle="Unified telemetry across recurring failures, closure audits, and municipal risk.",
         icon_key="grid",
+        tooltip="City Command Center",
     ),
     PageSpec(
         key="chronic_loop",
-        label="Chronic Loop",
+        label="Find",
         title="Chronic Loop & Waste Estimator",
         subtitle="Detect persistent civic failure cycles and model recurring maintenance exposure.",
         icon_key="loop",
         module_num="01",
         is_hero_module=True,
+        tooltip="Discover recurring complaints",
     ),
     PageSpec(
         key="resolution_audit",
-        label="Resolution Audit",
+        label="Verify",
         title="Resolution Quality & Remarks Auditor",
         subtitle="Surface closure anomalies, repeated boilerplate remarks, and rating disconnects.",
         icon_key="audit",
         module_num="02",
+        tooltip="Review complaint closures",
     ),
     PageSpec(
         key="lead_lag",
-        label="Lead-Lag",
+        label="Connect",
         title="Lead-Lag Cross-Category Engine",
         subtitle="Measure time-lagged statistical associations between municipal failure categories.",
         icon_key="lead_lag",
         module_num="03",
+        tooltip="Discover linked problems",
     ),
     PageSpec(
         key="hotspot_risk",
-        label="Hotspot Risk",
-        title="Civic Neglect & Hotspot Predictor",
-        subtitle="Forecast emerging ward-level complaint surges and multi-factor civic risk.",
+        label="Assess",
+        title="Civic Complaint Pressure Assessment",
+        subtitle="Assess relative historical and recent complaint volume across ward labels.",
         icon_key="hotspot",
         module_num="04",
+        tooltip="Assess complaint pressure",
     ),
     PageSpec(
         key="resource_optimizer",
-        label="Resource Optimizer",
+        label="Act",
         title="Anti-Waste Resource Optimizer",
         subtitle="Prioritize municipal interventions under configurable budget and crew constraints.",
         icon_key="optimizer",
         module_num="05",
+        tooltip="Plan team deployment",
     ),
     PageSpec(
         key="gis_map",
@@ -302,6 +310,8 @@ PAGES: List[PageSpec] = [
         title="GIS Ward Map",
         subtitle="Ward-level spatial intelligence layer ready for verified boundary GeoJSON.",
         icon_key="map",
+        tooltip="Ward-level spatial view",
+        in_more_menu=True,
     ),
 ]
 

@@ -59,6 +59,26 @@ from src.resource_optimizer import (
     optimize_crew_allocation,
     optimize_resource_plan,
 )
+from views.gis_map import (
+    _build_display_table,
+    _build_folium_map,
+    _build_ward_metrics,
+    _compute_color_bands,
+    _load_geojson,
+    _match_geojson_to_metrics,
+    _value_to_tier_and_color,
+)
+from views.hotspot_view import (
+    _build_citywide_top10_ranking_chart,
+    _build_exec_hotspot_recommended_action,
+    _build_ward_monthly_trend,
+    _compute_live_hotspot,
+    _inspect_location_quality,
+)
+from views.lead_lag_view import (
+    _build_executive_recommended_action,
+    _evaluate_executive_evidence,
+)
 
 
 def _make_processed_sample_df() -> pd.DataFrame:
@@ -1454,6 +1474,554 @@ class TestCivicAuditModules(unittest.TestCase):
         self.assertTrue(empty_res["ward_ranking_df"].empty)
         self.assertTrue(empty_res["monthly_trends_df"].empty)
         self.assertTrue(empty_res["audited_df"].empty)
+
+    def _make_exec_best_lag(
+        self,
+        lag_weeks=2,
+        peak=0.50,
+        base=0.25,
+        weeks=100,
+        comp_type="Matched Target Weeks",
+        is_candidate=True,
+        is_sparse=False,
+    ) -> dict:
+        imp = None
+        if peak is not None and base is not None:
+            imp = peak - base
+        return {
+            "lag_weeks": lag_weeks,
+            "peak_correlation": peak,
+            "matched_baseline_corr": base,
+            "matched_peak_corr": peak,
+            "correlation_improvement": imp,
+            "matched_weeks_used": weeks,
+            "baseline_comparison_type": comp_type,
+            "is_candidate": is_candidate,
+            "is_sparse_pair": is_sparse,
+        }
+
+    def _make_exec_val_res(
+        self,
+        outcome="Historically Consistent",
+        train_lag=2,
+        train_r=0.45,
+        val_r=0.42,
+        val_n=72,
+        flags=None,
+    ) -> dict:
+        base_flags = {
+            "insufficient_data": False,
+            "training_did_not_qualify": False,
+            "direction_reversal": False,
+            "no_delayed_improvement": False,
+            "substantial_drop": False,
+            "below_threshold": False,
+            "sparse_data": False,
+        }
+        if flags:
+            for key, value in flags.items():
+                base_flags[key] = value
+        return {
+            "outcome_label": outcome,
+            "train_lag": train_lag,
+            "train_delayed_corr": train_r,
+            "val_delayed_corr": val_r,
+            "val_valid_pairs": val_n,
+            "flags": base_flags,
+        }
+
+    def _make_exec_diff(self, raw_c=0.50, diff_c=0.40, warning=False, reversed_dir=False) -> dict:
+        return {
+            "raw_corr": raw_c,
+            "diff_corr": diff_c,
+            "trend_warning": warning,
+            "direction_reversed": reversed_dir,
+        }
+
+    def _make_exec_ac(self, val=0.40, strong=False) -> dict:
+        return {"autocorrelation": val, "is_strong": strong}
+
+    def test_executive_evidence_supported_statuses_and_colors(self) -> None:
+        ac_ok = self._make_exec_ac(0.40, False)
+        diff_ok = self._make_exec_diff(0.50, 0.40, False, False)
+
+        # 1. Historically consistent (green / green)
+        ev_cons = _evaluate_executive_evidence(
+            "forest", "road infrastructure",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.44, base=0.26),
+            self._make_exec_val_res("Historically Consistent", train_lag=2, train_r=0.30, val_r=0.42),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_cons["baseline"]["tone"], "green")
+        self.assertEqual(ev_cons["consistency"]["tone"], "green")
+        self.assertEqual(ev_cons["consistency"]["status"], "Historically consistent")
+        self.assertEqual(ev_cons["strip_tone"], "green")
+        self.assertEqual(ev_cons["warnings"], [])
+
+        # 2. Weaker in validation + autocorrelation & trend warning (green / amber)
+        ev_weak = _evaluate_executive_evidence(
+            "forest", "health dept",
+            self._make_exec_best_lag(lag_weeks=8, peak=0.57, base=0.33),
+            self._make_exec_val_res("Weaker in Validation", train_lag=8, train_r=0.68, val_r=0.22,
+                                    flags={"substantial_drop": True, "below_threshold": True}),
+            self._make_exec_diff(0.57, 0.19, warning=True, reversed_dir=False),
+            self._make_exec_ac(0.65, False),
+            self._make_exec_ac(0.88, True),
+            min_corr=0.30,
+        )
+        self.assertEqual(ev_weak["baseline"]["tone"], "green")
+        self.assertEqual(ev_weak["consistency"]["tone"], "amber")
+        self.assertEqual(ev_weak["consistency"]["status"], "Weaker in validation")
+        self.assertEqual(ev_weak["strip_tone"], "amber")
+        self.assertEqual(len(ev_weak["warnings"]), 2)
+        self.assertIn("autocorrelation", ev_weak["warnings"][0].lower())
+        self.assertIn("trend warning", ev_weak["warnings"][1].lower())
+
+        # 3. Trend-sensitive (historically consistent validation, but drops on differencing)
+        ev_trend = _evaluate_executive_evidence(
+            "electrical", "solid waste (garbage) related",
+            self._make_exec_best_lag(lag_weeks=1, peak=0.68, base=0.66),
+            self._make_exec_val_res("Historically Consistent", train_lag=1, train_r=0.60, val_r=0.61),
+            self._make_exec_diff(0.68, 0.12, warning=True, reversed_dir=False),
+            self._make_exec_ac(0.74, True),
+            self._make_exec_ac(0.90, True),
+            min_corr=0.30,
+        )
+        self.assertEqual(ev_trend["consistency"]["tone"], "amber")
+        self.assertEqual(ev_trend["consistency"]["status"], "Trend-sensitive")
+        self.assertEqual(ev_trend["strip_tone"], "amber")
+        self.assertEqual(len(ev_trend["warnings"]), 1)  # trend not duplicated
+
+        # 4. Direction reversal (validation reversal and differencing reversal)
+        ev_rev = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=3),
+            self._make_exec_val_res("Direction Reversal", train_lag=3, val_r=-0.25,
+                                    flags={"direction_reversal": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_rev["consistency"]["tone"], "amber")
+        self.assertEqual(ev_rev["consistency"]["status"], "Direction reversal")
+
+        # 5. No improvement (amber / amber)
+        ev_noimp = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.35, base=0.45, is_candidate=False),
+            self._make_exec_val_res("Weaker in Validation", train_lag=2, val_r=0.20),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_noimp["baseline"]["tone"], "amber")
+        self.assertEqual(ev_noimp["baseline"]["status"], "No improvement")
+        self.assertEqual(ev_noimp["consistency"]["tone"], "amber")
+        self.assertEqual(ev_noimp["consistency"]["status"], "No improvement")
+
+        # 6. No qualifying training pattern (grey)
+        ev_notrain = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=8),
+            self._make_exec_val_res("No Qualifying Training Pattern", train_lag=7, val_r=None,
+                                    flags={"training_did_not_qualify": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_notrain["consistency"]["tone"], "grey")
+        self.assertEqual(ev_notrain["consistency"]["status"], "No qualifying training pattern")
+        self.assertIn("7 weeks", ev_notrain["consistency"]["detail"])
+        self.assertIn("8 weeks", ev_notrain["consistency"]["detail"])
+
+        # 7. Sparse activity (amber / amber)
+        ev_sparse = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, is_sparse=True),
+            self._make_exec_val_res("Historically Consistent", train_lag=2, val_r=0.45,
+                                    flags={"sparse_data": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_sparse["baseline"]["tone"], "amber")
+        self.assertEqual(ev_sparse["baseline"]["status"], "Sparse activity")
+        self.assertEqual(ev_sparse["consistency"]["tone"], "amber")
+        self.assertEqual(ev_sparse["consistency"]["status"], "Sparse activity")
+
+        # 8. Insufficient observations (grey / grey)
+        ev_insobs = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=None, peak=None, base=None, weeks=0, comp_type="Unavailable", is_candidate=False),
+            self._make_exec_val_res("Insufficient Data", train_lag=None, val_r=None, flags={"insufficient_data": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_insobs["baseline"]["tone"], "grey")
+        self.assertEqual(ev_insobs["baseline"]["status"], "Insufficient observations")
+        self.assertEqual(ev_insobs["consistency"]["tone"], "grey")
+        self.assertEqual(ev_insobs["consistency"]["status"], "Insufficient observations")
+
+        # 9. Insufficient validation history (grey)
+        ev_insval = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, weeks=40),
+            self._make_exec_val_res("Insufficient Data", train_lag=None, val_r=None, flags={"insufficient_data": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_insval["baseline"]["tone"], "green")
+        self.assertEqual(ev_insval["consistency"]["tone"], "grey")
+        self.assertEqual(ev_insval["consistency"]["status"], "Insufficient validation history")
+
+    def test_executive_evidence_discloses_lag_mismatch_never_green(self) -> None:
+        ev_mismatch = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=5, peak=0.55, base=0.25),
+            self._make_exec_val_res("Historically Consistent", train_lag=3, train_r=0.50, val_r=0.45),
+            self._make_exec_diff(0.55, 0.45, warning=False, reversed_dir=False),
+            self._make_exec_ac(0.40, False),
+            self._make_exec_ac(0.40, False),
+            min_corr=0.30,
+        )
+        self.assertTrue(ev_mismatch["lag_differs"])
+        self.assertEqual(ev_mismatch["consistency"]["tone"], "amber")
+        self.assertEqual(ev_mismatch["strip_tone"], "amber")
+        self.assertIn("3 weeks", ev_mismatch["consistency"]["detail"])
+        self.assertIn("5 weeks", ev_mismatch["consistency"]["detail"])
+        self.assertIn("5 weeks", ev_mismatch["takeaway"])
+        self.assertIn("3 weeks", ev_mismatch["takeaway"])
+        self.assertEqual(ev_mismatch["consistency"]["status"], ev_mismatch["strip_status"])
+
+        rec_mismatch = _build_executive_recommended_action(evidence=ev_mismatch)
+        self.assertIn("unconfirmed", rec_mismatch["action"].lower())
+
+    def test_executive_weaker_than_target_and_recommended_actions(self) -> None:
+        ac_ok = self._make_exec_ac(0.40, False)
+        ac_strong = self._make_exec_ac(0.85, True)
+        diff_ok = self._make_exec_diff(0.50, 0.40, False, False)
+        diff_warn = self._make_exec_diff(0.50, 0.10, True, False)
+
+        # 1. Weaker than target (positive baseline improvement, peak below min_corr=0.30)
+        ev_below = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.22, base=0.10, is_candidate=False),
+            self._make_exec_val_res("No Qualifying Training Pattern", train_lag=None, val_r=None,
+                                    flags={"training_did_not_qualify": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        self.assertEqual(ev_below["baseline"]["tone"], "amber")
+        self.assertEqual(ev_below["baseline"]["status"], "Weaker than target")
+        self.assertIn("below 0.30", ev_below["baseline"]["detail"])
+
+        # 2. Consistent without warnings -> investigate shared factors with field checks
+        ev_cons = _evaluate_executive_evidence(
+            "forest", "road infrastructure",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.44, base=0.26),
+            self._make_exec_val_res("Historically Consistent", train_lag=2, train_r=0.30, val_r=0.42),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        rec_cons = _build_executive_recommended_action(evidence=ev_cons)
+        self.assertIn("shared factors", rec_cons["action"].lower())
+        self.assertNotIn(" led ", ev_cons["takeaway"].lower())
+
+        # 3. Warning overrides consistent result (strong autocorrelation)
+        ev_ac_override = _evaluate_executive_evidence(
+            "forest", "road infrastructure",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.44, base=0.26),
+            self._make_exec_val_res("Historically Consistent", train_lag=2, train_r=0.30, val_r=0.42),
+            diff_ok, ac_strong, ac_ok, min_corr=0.30,
+        )
+        rec_ac_override = _build_executive_recommended_action(evidence=ev_ac_override)
+        self.assertIn("shared", rec_ac_override["action"].lower())
+        self.assertIn("trends", rec_ac_override["action"].lower())
+        self.assertNotIn("field checks", rec_ac_override["action"].lower())
+
+        # 4. Weaker in validation + trend/autocorr warning -> monitor independently & review shared trends
+        ev_weak_warn = _evaluate_executive_evidence(
+            "electrical", "health dept",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.35, base=0.30),
+            self._make_exec_val_res("Weaker in Validation", train_lag=2, train_r=0.35, val_r=0.12,
+                                    flags={"substantial_drop": True, "below_threshold": True}),
+            diff_warn, ac_strong, ac_ok, min_corr=0.30,
+        )
+        rec_weak_warn = _build_executive_recommended_action(evidence=ev_weak_warn)
+        self.assertIn("monitor independently", rec_weak_warn["action"].lower())
+        self.assertIn("shared trends", rec_weak_warn["action"].lower())
+        self.assertNotIn(" led ", ev_weak_warn["takeaway"].lower())
+
+        # 5. Weaker in validation without warnings -> monitor independently
+        ev_weak_clean = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.40, base=0.20),
+            self._make_exec_val_res("Weaker in Validation", train_lag=2, train_r=0.40, val_r=0.15,
+                                    flags={"substantial_drop": True, "below_threshold": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        rec_weak_clean = _build_executive_recommended_action(evidence=ev_weak_clean)
+        self.assertIn("monitor", rec_weak_clean["action"].lower())
+        self.assertIn("independently", rec_weak_clean["action"].lower())
+
+        # 6. Direction reversal / no improvement -> avoid operational reliance
+        ev_rev = _evaluate_executive_evidence(
+            "cat a", "cat b",
+            self._make_exec_best_lag(lag_weeks=2, peak=0.40, base=0.20),
+            self._make_exec_val_res("Direction Reversal", train_lag=2, val_r=-0.20,
+                                    flags={"direction_reversal": True}),
+            diff_ok, ac_ok, ac_ok, min_corr=0.30,
+        )
+        rec_rev = _build_executive_recommended_action(evidence=ev_rev)
+        self.assertIn("avoid relying", rec_rev["action"].lower())
+
+        # 7. Insufficient history / pending Full Discovery / no qualifying pair
+        rec_hist = _build_executive_recommended_action(is_insufficient_history=True)
+        self.assertIn("gather more", rec_hist["action"].lower())
+        rec_pend = _build_executive_recommended_action(is_full_pending=True)
+        self.assertIn("run full discovery", rec_pend["action"].lower())
+        rec_none = _build_executive_recommended_action(no_qualifying_pair=True)
+        self.assertIn("gather more evidence", rec_none["action"].lower())
+
+    def test_hotspot_exec_recommendations_and_edge_cases(self) -> None:
+        # 1. Demo / zero scores
+        r_demo = _build_exec_hotspot_recommended_action(
+            {"population_size": 4, "can_compare": True, "all_scores_zero": True, "highlight_info": None},
+            is_demo=True,
+        )
+        self.assertIn("gather sufficient comparable data", r_demo["action"].lower())
+
+        # 2. Empty category scope
+        r_empty = _build_exec_hotspot_recommended_action(
+            {"population_size": 0, "can_compare": False, "all_scores_zero": False, "highlight_info": None}
+        )
+        self.assertIn("gather sufficient comparable data", r_empty["action"].lower())
+
+        # 3. Single-ward guard (never displays 50.0 as meaningful)
+        one_df = pd.DataFrame([
+            {config.COL_ZONE: "east", config.COL_WARD: "solo", config.COL_CATEGORY: "roads", config.COL_CREATED_AT: pd.Timestamp("2026-12-01")},
+            {config.COL_ZONE: "east", config.COL_WARD: "solo", config.COL_CATEGORY: "roads", config.COL_CREATED_AT: pd.Timestamp("2026-12-02")},
+        ])
+        one_data = _compute_live_hotspot(one_df, "solo", "All Categories", 30, _inspect_location_quality(one_df), is_demo=False)
+        self.assertFalse(one_data["can_compare"])
+        self.assertIsNone(one_data["highlight_info"]["score"])
+        r_single = _build_exec_hotspot_recommended_action(one_data)
+        self.assertIn("gather sufficient comparable data", r_single["action"].lower())
+
+        # 4. Merged ward takes priority over zero recent reports / trend
+        r_merged = _build_exec_hotspot_recommended_action({
+            "population_size": 100,
+            "can_compare": True,
+            "all_scores_zero": False,
+            "highlight_info": {"is_merged": True, "recent_complaints": 0},
+        })
+        self.assertIn("verify exact zone and ward identity", r_merged["action"].lower())
+
+        # 5. Zero recent reports (non-merged)
+        r_zero = _build_exec_hotspot_recommended_action({
+            "population_size": 100,
+            "can_compare": True,
+            "all_scores_zero": False,
+            "highlight_info": {"is_merged": False, "recent_complaints": 0},
+        })
+        self.assertIn("verify reporting activity", r_zero["action"].lower())
+        self.assertIn("reporting or administrative", r_zero["evidence"].lower())
+
+        # 6. Insufficient trend history (<2 observed months)
+        base_active = {
+            "population_size": 100,
+            "can_compare": True,
+            "all_scores_zero": False,
+            "highlight_info": {"is_merged": False, "recent_complaints": 12},
+        }
+        r_insuff = _build_exec_hotspot_recommended_action(base_active, {"observed_count": 1, "trend_kind": "insufficient"})
+        self.assertIn("collect more complete monthly observations", r_insuff["action"].lower())
+
+        # 7. Recent increase / declining / mixed / steady
+        r_inc = _build_exec_hotspot_recommended_action(base_active, {"observed_count": 6, "trend_kind": "increase"})
+        self.assertIn("monitor rising complaint demand", r_inc["action"].lower())
+
+        r_dec = _build_exec_hotspot_recommended_action(base_active, {"observed_count": 6, "trend_kind": "decline"})
+        self.assertIn("verify whether lower counts persist", r_dec["action"].lower())
+
+        r_mix = _build_exec_hotspot_recommended_action(base_active, {"observed_count": 6, "trend_kind": "mixed"})
+        self.assertIn("monitor recent changes", r_mix["action"].lower())
+
+        r_std = _build_exec_hotspot_recommended_action(base_active, {"observed_count": 6, "trend_kind": "steady"})
+        self.assertIn("steady", r_std["evidence"].lower())
+
+        # 8. Citywide default (never recommends deployment)
+        r_city = _build_exec_hotspot_recommended_action({
+            "population_size": 488, "can_compare": True, "all_scores_zero": False, "highlight_info": None
+        })
+        self.assertIn("review recent complaint demand", r_city["action"].lower())
+        self.assertNotIn("deploy crews", r_city["action"].lower())
+
+        # 9. Missing reporting month stays None (not 0) & short headline
+        gap_df = pd.DataFrame([
+            {config.COL_WARD: "w1", config.COL_CATEGORY: "c", config.COL_CREATED_AT: pd.Timestamp("2026-07-01")},
+            {config.COL_WARD: "w1", config.COL_CATEGORY: "c", config.COL_CREATED_AT: pd.Timestamp("2026-07-31")},
+            {config.COL_WARD: "w2", config.COL_CATEGORY: "c", config.COL_CREATED_AT: pd.Timestamp("2026-09-15")},
+            {config.COL_WARD: "w1", config.COL_CATEGORY: "c", config.COL_CREATED_AT: pd.Timestamp("2026-10-15")},
+            {config.COL_WARD: "w1", config.COL_CATEGORY: "c", config.COL_CREATED_AT: pd.Timestamp("2026-10-31")},
+        ])
+        tr_gap = _build_ward_monthly_trend(gap_df, "w1", "All Categories", 6)
+        self.assertEqual(tr_gap["missing_months"], ["2026-08"])
+        self.assertTrue(pd.isna(tr_gap["trend_df"].iloc[1]["Complaints"]))
+        self.assertEqual(tr_gap["trend_kind"], "increase")
+
+        # 10. Inactive non-merged Top 10 ranking headline branch
+        inact_df = pd.DataFrame([
+            {"Ward Name": "active_w", "Zone-Specific Rank": "1", "Zones": "1 zone", "Pressure Score": 50.0, "Recent Complaints": 10},
+            {"Ward Name": "quiet_w", "Zone-Specific Rank": "2", "Zones": "1 zone", "Pressure Score": 40.0, "Recent Complaints": 0},
+        ])
+        top_inact = _build_citywide_top10_ranking_chart(inact_df, 30)
+        self.assertEqual(top_inact["merged_count"], 0)
+        self.assertEqual(top_inact["inactive_count"], 1)
+        self.assertIn("no recent reports", top_inact["headline"].lower())
+        self.assertNotIn("merged", top_inact["headline"].lower())
+        self.assertEqual(list(top_inact["fig"].data[0].marker.color), ["#FBBF24", "#64748B"])
+
+    def test_gis_map_metrics_matching_ambiguity_and_rendering(self) -> None:
+        """GIS helpers reuse backend metrics, avoid merging duplicates, and build Folium HTML."""
+        rows = [
+            # Unique ward in East
+            self._make_optimizer_row("East", "Indiranagar", "roads", "registered", "2026-12-05"),
+            self._make_optimizer_row("East", "Indiranagar", "roads", "closed", "2026-12-04"),
+            self._make_optimizer_row("East", "Indiranagar", "waste", "registered", "2026-12-03"),
+            # Duplicate ward name appearing in BOTH East and South
+            self._make_optimizer_row("East", "Bellandur", "roads", "registered", "2026-12-05"),
+            self._make_optimizer_row("South", "Bellandur", "roads", "closed", "2026-12-04"),
+            # Unique ward in South with zero pending
+            self._make_optimizer_row("South", "Jayanagar", "roads", "closed", "2026-12-01"),
+            # Excluded HQ non-ward row
+            self._make_optimizer_row("bbmp ho", "non ward", "roads", "registered", "2026-12-05"),
+        ]
+        df = pd.DataFrame(rows)
+
+        # 1. All Zones: Bellandur pressure score must be ambiguous/None (never merged across zones).
+        metrics_all, meta_all = _build_ward_metrics(df, selected_zone="All Zones", selected_category="All Categories")
+        self.assertEqual(len(metrics_all), 4)
+        self.assertEqual(meta_all["excluded_non_ward_rows"], 1)
+        self.assertEqual(meta_all["duplicate_ward_names_count"], 1)
+        ind = metrics_all[metrics_all["Ward"] == "Indiranagar"].iloc[0]
+        self.assertEqual(int(ind["Recorded Complaints"]), 3)
+        self.assertEqual(int(ind["Pending Complaints"]), 2)
+        self.assertFalse(bool(ind["pressure_ambiguous"]))
+        bell_rows = metrics_all[metrics_all["Ward"] == "Bellandur"]
+        self.assertEqual(len(bell_rows), 2)
+        self.assertTrue(all(bell_rows["pressure_ambiguous"]))
+        self.assertTrue(bell_rows["Historical Pressure Score"].isna().all())
+
+        # 2. Filtering to a single Zone scores Bellandur independently without cross-zone merging.
+        metrics_east, meta_east = _build_ward_metrics(df, selected_zone="East", selected_category="All Categories")
+        self.assertEqual(len(metrics_east), 2)
+        self.assertEqual(meta_east["duplicate_ward_names_count"], 0)
+        self.assertTrue(meta_east["pressure_can_compare"])
+        self.assertFalse(metrics_east["Historical Pressure Score"].isna().any())
+
+        # 3. Category filter reduces counts cleanly.
+        metrics_roads, _ = _build_ward_metrics(df, selected_zone="East", selected_category="roads")
+        ind_roads = metrics_roads[metrics_roads["Ward"] == "Indiranagar"].iloc[0]
+        self.assertEqual(int(ind_roads["Recorded Complaints"]), 2)
+        self.assertEqual(int(ind_roads["Pending Complaints"]), 1)
+
+        # 4. Strict GeoJSON matching:
+        #    - East + Indiranagar: exact (zone, ward) match
+        #    - Jayanagar (no zone): unique ward fallback match
+        #    - Bellandur (no zone): ambiguous (exists in East and South) -> MUST NOT merge
+        #    - Ghost Ward: unmatched boundary
+        #    - Bad Geom Ward: invalid geometry
+        def _sq(x0: float, y0: float) -> dict:
+            return {
+                "type": "Polygon",
+                "coordinates": [[[x0, y0], [x0 + 0.01, y0], [x0 + 0.01, y0 + 0.01], [x0, y0 + 0.01], [x0, y0]]],
+            }
+
+        sample_geo = {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "properties": {"zone_name": "East", "ward_name": "Indiranagar"}, "geometry": _sq(77.60, 12.97)},
+                {"type": "Feature", "properties": {"ward_name": "Jayanagar"}, "geometry": _sq(77.58, 12.92)},
+                {"type": "Feature", "properties": {"ward_name": "Bellandur"}, "geometry": _sq(77.67, 12.92)},
+                {"type": "Feature", "properties": {"zone_name": "East", "ward_name": "Bellandur"}, "geometry": _sq(77.68, 12.92)},
+                {"type": "Feature", "properties": {"zone_name": "West", "ward_name": "Ghost Ward"}, "geometry": _sq(77.52, 12.99)},
+                {"type": "Feature", "properties": {"zone_name": "West", "ward_name": "Bad Geom"}, "geometry": None},
+            ],
+        }
+        bands = _compute_color_bands(metrics_all["Recorded Complaints"], "Recorded Complaints")
+        match_res = _match_geojson_to_metrics(sample_geo, metrics_all, "Recorded Complaints", bands)
+        self.assertEqual(match_res["matched_count"], 3)  # Indiranagar, Jayanagar, East Bellandur
+        self.assertEqual(len(match_res["unmatched_wards_df"]), 1)  # South Bellandur
+        self.assertEqual(len(match_res["ambiguous_boundaries_df"]), 1)  # Bellandur without zone
+        self.assertEqual(len(match_res["unmatched_boundaries_df"]), 2)  # Ghost Ward + Bad Geom
+        # Original GeoJSON was not mutated.
+        self.assertNotIn("_tip_ward", sample_geo["features"][0]["properties"])
+        # Annotated features carry unique string IDs so Folium styles duplicate ward names independently.
+        feat_ids = [f["id"] for f in match_res["annotated_geojson"]["features"]]
+        self.assertEqual(len(feat_ids), len(set(feat_ids)))
+
+        # 5. Folium map rendering check (OpenStreetMap tiles, dark CSS filter, tooltips).
+        fmap = _build_folium_map(match_res["annotated_geojson"], "Recorded Complaints")
+        self.assertIsNotNone(fmap)
+        rendered_html = fmap.get_root().render()
+        self.assertIn("openstreetmap", rendered_html.lower())
+        self.assertNotIn("cartocdn", rendered_html.lower())
+        self.assertIn("leaflet-tile-pane", rendered_html)
+        self.assertIn("Indiranagar", rendered_html)
+        self.assertIn("Recorded Complaints:", rendered_html)
+        self.assertIn("Zone:", rendered_html)
+
+        # 5b. Zero-complaint matched wards are distinct from unmatched/ambiguous boundaries.
+        p_bands_count = _compute_color_bands(metrics_all["Pending Complaints"], "Pending Complaints")
+        pend_match = _match_geojson_to_metrics(sample_geo, metrics_all, "Pending Complaints", p_bands_count)
+        self.assertEqual(pend_match["zero_value_count"], 1)  # Jayanagar has 0 pending (East Bellandur has 1 registered)
+        self.assertEqual(pend_match["matched_recorded"], 5)  # Indiranagar(3) + Jayanagar(1) + East Bellandur(1)
+        self.assertEqual(pend_match["total_recorded"], 6)
+        jaya_feat = next(f for f in pend_match["annotated_geojson"]["features"] if f["properties"]["_tip_ward"] == "Jayanagar")
+        ghost_feat = next(f for f in pend_match["annotated_geojson"]["features"] if f["properties"]["_tip_ward"] == "Ghost Ward")
+        self.assertEqual(jaya_feat["properties"]["_tip_metric"], "0")
+        self.assertIn("Zero complaints", jaya_feat["properties"]["_tip_status"])
+        self.assertEqual(jaya_feat["properties"]["_dash_array"], "")
+        self.assertNotEqual(jaya_feat["properties"]["_fill_color"], ghost_feat["properties"]["_fill_color"])
+        self.assertEqual(ghost_feat["properties"]["_dash_array"], "4, 4")
+
+        # 6. Display table includes match status and color band.
+        disp = _build_display_table(metrics_all, "Recorded Complaints", bands, match_res)
+        self.assertIn("Color Band", disp.columns)
+        self.assertIn("Match Status", disp.columns)
+        self.assertEqual(len(disp), 4)
+
+        # 7. Historical Pressure Score uses fixed 40 / 70 thresholds.
+        p_bands = _compute_color_bands(pd.Series([10.0, 50.0, 80.0]), "Historical Pressure Score")
+        self.assertEqual(_value_to_tier_and_color(20.0, p_bands)[0], "Low")
+        self.assertEqual(_value_to_tier_and_color(40.0, p_bands)[0], "Moderate")
+        self.assertEqual(_value_to_tier_and_color(70.0, p_bands)[0], "High")
+        self.assertEqual(_value_to_tier_and_color(None, p_bands)[0], "Unavailable")
+
+    def test_gis_map_geojson_validation_and_empty_filters(self) -> None:
+        """GIS helpers handle missing, malformed, empty GeoJSON and empty filters safely."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            missing_data, missing_err = _load_geojson(tmp / "does_not_exist.geojson")
+            self.assertIsNone(missing_data)
+            self.assertIsNone(missing_err)
+
+            bad_json = tmp / "bad.geojson"
+            bad_json.write_text("{not valid json", encoding="utf-8")
+            bad_data, bad_err = _load_geojson(bad_json)
+            self.assertIsNone(bad_data)
+            self.assertIsNotNone(bad_err)
+
+            empty_fc = tmp / "empty.geojson"
+            empty_fc.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+            empty_data, empty_err = _load_geojson(empty_fc)
+            self.assertIsNone(empty_data)
+            self.assertIn("no boundary features", empty_err.lower())
+
+        # Empty DataFrame and empty filter match return empty metrics safely.
+        empty_metrics, _ = _build_ward_metrics(pd.DataFrame())
+        self.assertTrue(empty_metrics.empty)
+
+        sample = pd.DataFrame([self._make_optimizer_row("East", "Ward A", "roads", "closed", "2026-12-01")])
+        no_match, _ = _build_ward_metrics(sample, selected_zone="South", selected_category="All Categories")
+        self.assertTrue(no_match.empty)
+
+        # Single ward in scope hides Module 04's placeholder 50.0 pressure score.
+        single_metrics, single_meta = _build_ward_metrics(sample, selected_zone="East", selected_category="All Categories")
+        self.assertFalse(single_meta["pressure_can_compare"])
+        self.assertTrue(single_metrics["Historical Pressure Score"].isna().all())
+
+        # No-feature GeoJSON returns None map cleanly.
+        self.assertIsNone(_build_folium_map({"type": "FeatureCollection", "features": []}, "Recorded Complaints"))
 
 
 if __name__ == "__main__":

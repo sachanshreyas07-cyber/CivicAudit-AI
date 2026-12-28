@@ -8,10 +8,10 @@ _ICONS: Dict[str, str] = {
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" '
         'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
         '<path d="M12 2.75L20.25 7.5V16.5L12 21.25L3.75 16.5V7.5L12 2.75Z" '
-        'stroke="#93C5FD" stroke-width="1.5"/>'
+        'stroke="#38BDF8" stroke-width="1.5"/>'
         '<path d="M12 6.5L16.75 9.25V14.75L12 17.5L7.25 14.75V9.25L12 6.5Z" '
-        'stroke="#FFFFFF" stroke-width="1.5"/>'
-        '<circle cx="12" cy="12" r="1.8" fill="#60A5FA"/>'
+        'stroke="#F1F5F9" stroke-width="1.5"/>'
+        '<circle cx="12" cy="12" r="1.8" fill="#38BDF8"/>'
         '</svg>'
     ),
     "grid": (
@@ -59,9 +59,9 @@ _ICONS: Dict[str, str] = {
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
         'stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M4 6h16M4 12h16M4 18h16"/>'
-        '<circle cx="9" cy="6" r="2" fill="#FFFFFF"/>'
-        '<circle cx="15" cy="12" r="2" fill="#FFFFFF"/>'
-        '<circle cx="10" cy="18" r="2" fill="#FFFFFF"/>'
+        '<circle cx="9" cy="6" r="2" fill="#111C2E"/>'
+        '<circle cx="15" cy="12" r="2" fill="#111C2E"/>'
+        '<circle cx="10" cy="18" r="2" fill="#111C2E"/>'
         '</svg>'
     ),
     "map": (
@@ -75,7 +75,7 @@ _ICONS: Dict[str, str] = {
 }
 
 
-def get_icon_svg(icon_key: str, color: str = "#2563EB", size: int = 16) -> str:
+def get_icon_svg(icon_key: str, color: str = "#38BDF8", size: int = 16) -> str:
     """Return an inline outline SVG icon tinted with the given color."""
     svg = _ICONS.get(icon_key, _ICONS["grid"])
     if icon_key == "brand":

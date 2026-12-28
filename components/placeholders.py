@@ -39,6 +39,25 @@ def render_empty_state(
     )
 
 
+def render_simple_empty_state(
+    message: str,
+    action_label: Optional[str] = None,
+    action_key: Optional[str] = None,
+) -> bool:
+    """Render a minimal one-line empty state with an optional recovery button.
+
+    Returns True if the optional recovery button is clicked.
+    """
+    st.html(_compact_html(f'<div class="ca-simple-empty">{escape(str(message))}</div>'))
+    if action_label:
+        return st.button(
+            action_label,
+            key=action_key or f"empty_action_{abs(hash(message)) % 100000}",
+            type="secondary",
+        )
+    return False
+
+
 def render_gis_placeholder(
     title: str = "Geographical Boundary Integration Pending",
     message: str = (
@@ -102,7 +121,7 @@ def render_risk_legend(include_unmapped: bool = True) -> None:
         ("Low Risk", SEVERITY_COLORS["low"]),
     ]
     if include_unmapped:
-        items.append(("Pending / Unmapped", "#64748B"))
+        items.append(("Pending / Unmapped", "#94A3B8"))
 
     spans = "".join(
         f'<span class="ca-legend-item">'

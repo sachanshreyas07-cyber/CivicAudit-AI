@@ -1,55 +1,65 @@
-/* CivicAudit AI — Clean Light Municipal Decision-Support Stylesheet (Offline-Safe) */
+/* CivicAudit AI — Minimal Dark Municipal Intelligence Stylesheet
+ * 8px spacing system: 4 / 8 / 16 / 24 / 32px
+ * Corner radius: 8px controls · 10px brand mark · 12px cards
+ * No decorative gradients or glows; restrained borders and shadows only.
+ */
 
 :root {
-    --primary-navy: #0F172A;
-    --primary-blue: #2563EB;
-    --primary-blue-hover: #1D4ED8;
-    --bg-main: #F8FAFC;
-    --bg-surface: #F1F5F9;
-    --bg-card: #FFFFFF;
-    --bg-secondary: #F1F5F9;
-    --border-color: #E2E8F0;
-    --border-hover: #CBD5E1;
-    --text-primary: #0F172A;
-    --text-secondary: #64748B;
-    --positive: #059669;
-    --warning: #D97706;
-    --critical: #DC2626;
-    --radius: 12px;
+    --bg-main: #0B1120;
+    --bg-card: #111C2E;
+    --bg-surface: #162236;
+    --border-color: #1E2D45;
+    --border-hover: #2E4263;
+
+    --accent: #38BDF8;
+    --accent-soft: rgba(56, 189, 248, 0.12);
+    --accent-border: rgba(56, 189, 248, 0.35);
+
+    --text-primary: #F1F5F9;
+    --text-secondary: #94A3B8;
+
+    --success: #34D399;
+    --warning: #FBBF24;
+    --critical: #F87171;
+
+    --radius-card: 12px;
+    --radius-md: 10px;
     --radius-sm: 8px;
-    --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+    --shadow-subtle: 0 1px 2px rgba(2, 6, 23, 0.35);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
-/* Global typography & light background */
+/* ==========================================================================
+   Base Page Layout & Chrome
+   ========================================================================== */
+
 html, body, .stApp {
     font-family: var(--font-sans);
     background-color: var(--bg-main);
     color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
 }
 
-/* Keep default header/sidebar out of the way of custom top navigation */
+/* Hide default Streamlit sidebar/chrome so custom top nav stays primary */
 section[data-testid="stSidebar"],
 button[data-testid="stExpandSidebarButton"],
 #MainMenu,
 header[data-testid="stHeader"],
 footer {
-    display: none !important;
+    display: none;
 }
 
 .block-container {
-    max-width: 1380px;
-    padding-top: 1rem !important;
-    padding-bottom: 2.5rem !important;
-    padding-left: 2rem !important;
-    padding-right: 2rem !important;
+    max-width: 1360px;
+    padding: 8px 24px 32px 24px;
 }
 
 @media (max-width: 768px) {
     .block-container {
-        padding-left: 1rem !important;
-        padding-right: 1rem !important;
+        padding: 12px 16px 24px 16px;
     }
 }
 
@@ -61,27 +71,49 @@ footer {
     flex-shrink: 0;
 }
 
-/* Application Top Header */
+/* Accessible subtle typography defaults inside Streamlit markdown */
+div[data-testid="stCaptionContainer"] p,
+.stCaption {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+}
+
+hr {
+    border-color: var(--border-color);
+    margin: 16px 0;
+}
+
+/* ==========================================================================
+   Persistent Compact App Header & Controls
+   ========================================================================== */
+
+.st-key-ca_header_bar {
+    padding: 4px 0 8px 0;
+}
+
 .ca-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
-    padding: 0.65rem 0 0.85rem 0;
+    gap: 16px;
+    padding: 8px 0;
     border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
 }
 
 .ca-brand {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 10px;
+    min-height: 36px;
 }
 
 .ca-logo {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    background-color: var(--primary-navy);
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -91,142 +123,279 @@ footer {
 .ca-brand-text {
     display: flex;
     flex-direction: column;
+    gap: 1px;
     line-height: 1.2;
 }
 
 .ca-brand-title {
-    font-size: 1.05rem;
-    font-weight: 700;
+    font-size: 0.96rem;
+    font-weight: 600;
     letter-spacing: -0.02em;
-    color: var(--primary-navy);
+    color: var(--text-primary);
 }
 
 .ca-ai-accent {
-    color: var(--primary-blue);
+    color: var(--accent);
 }
 
 .ca-brand-subtitle {
-    font-size: 0.78rem;
-    font-weight: 400;
+    font-size: 0.72rem;
     color: var(--text-secondary);
 }
 
-.ca-header-meta {
+.ca-badge-wrap {
     display: flex;
+    justify-content: flex-end;
     align-items: center;
-    gap: 0.5rem;
+    min-height: 36px;
 }
 
 .ca-status-chip {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.74rem;
-    font-weight: 600;
-    color: var(--primary-navy);
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-secondary);
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 999px;
-    padding: 0.28rem 0.75rem;
+    padding: 4px 10px;
     white-space: nowrap;
 }
 
 .ca-pulse-dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background-color: var(--positive);
+    background-color: var(--success);
+    flex-shrink: 0;
 }
 
-/* Horizontal Top Navigation Bar */
-.st-key-ca_top_nav {
+/* Compact Executive | Analyst segmented control in header */
+.st-key-ca_view_mode {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.st-key-ca_view_mode div[role="radiogroup"],
+.st-key-ca_view_mode [data-baseweb="button-group"] {
+    gap: 2px;
+}
+
+.st-key-ca_settings_btn button {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-card);
-    padding: 0.35rem 0.45rem !important;
-    margin-top: 0.75rem !important;
-    margin-bottom: 0.9rem !important;
-    gap: 0.25rem !important;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 500;
+    min-height: 32px;
+    padding: 4px 10px;
+}
+
+.st-key-ca_settings_btn button:hover {
+    color: var(--text-primary);
+    border-color: var(--border-hover);
+    background-color: var(--bg-surface);
+}
+
+/* ==========================================================================
+   Slim Underline Top Navigation (Home | 01 Find | ... | More)
+   ========================================================================== */
+
+.st-key-ca_top_nav {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    margin: 0 0 16px 0;
+    gap: 4px;
+    align-items: center;
     flex-wrap: wrap;
 }
 
 .st-key-ca_top_nav button {
-    background-color: transparent !important;
-    border: 1px solid transparent !important;
-    border-radius: var(--radius-sm) !important;
-    color: var(--text-secondary) !important;
-    font-size: 0.84rem !important;
-    font-weight: 500 !important;
-    padding: 0.45rem 0.85rem !important;
-    box-shadow: none !important;
+    background-color: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 500;
+    padding: 8px 12px;
+    min-height: 36px;
+    box-shadow: none;
     white-space: nowrap;
 }
 
 .st-key-ca_top_nav button:hover {
-    color: var(--primary-navy) !important;
-    background-color: var(--bg-surface) !important;
+    color: var(--text-primary);
+    background-color: transparent;
+    border-bottom-color: var(--border-hover);
 }
 
 .st-key-ca_top_nav button[kind="primary"] {
-    color: #FFFFFF !important;
-    background-color: var(--primary-blue) !important;
-    border-color: var(--primary-blue) !important;
-    font-weight: 600 !important;
+    color: var(--accent);
+    background-color: transparent;
+    border: none;
+    border-bottom: 2px solid var(--accent);
+    font-weight: 600;
 }
 
-/* Overview Hero Banner */
+.st-key-ca_top_nav button[kind="primary"]:hover {
+    color: var(--accent);
+    background-color: transparent;
+    border-bottom-color: var(--accent);
+}
+
+/* Subtle visited-stage indicator on primary top nav (visited != completed/verified) */
+div[class*="st-key-ca_nav_visited_"] button {
+    color: var(--text-primary);
+    border-bottom: 2px solid rgba(52, 211, 153, 0.5);
+}
+
+div[class*="st-key-ca_nav_visited_"] button:hover {
+    color: var(--text-primary);
+    border-bottom-color: var(--success);
+}
+
+/* Compact horizontal active-investigation banner (48–60px desktop height) */
+.st-key-ca_inv_banner {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    padding: 6px 14px;
+    margin: -4px 0 16px 0;
+}
+
+.ca-inv-text {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.84rem;
+    line-height: 1.35;
+}
+
+.ca-inv-prefix {
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+.ca-inv-case {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.ca-inv-zone {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 1px 8px;
+    white-space: nowrap;
+}
+
+.st-key-ca_inv_banner button {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+
+.st-key-ca_inv_banner button:hover {
+    border-color: var(--accent-border);
+    color: var(--accent);
+}
+
+/* Active state for More popover when GIS Map is selected */
+.st-key-ca_nav_more_active button[data-testid="stPopoverButton"] {
+    color: var(--accent);
+    border-bottom: 2px solid var(--accent);
+    font-weight: 600;
+}
+
+/* Keep secondary items inside More popover clean & left-aligned */
+div[data-testid="stPopoverBody"] button {
+    border-radius: var(--radius-sm);
+    justify-content: flex-start;
+    padding: 6px 12px;
+}
+
+@media (max-width: 768px) {
+    .ca-badge-wrap,
+    .st-key-ca_view_mode {
+        justify-content: flex-start;
+    }
+
+    .st-key-ca_top_nav button {
+        padding: 6px 8px;
+        font-size: 0.78rem;
+    }
+}
+
+/* ==========================================================================
+   Overview Hero Banner (Restrained & Compact)
+   ========================================================================== */
+
 .ca-hero {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-left: 4px solid var(--primary-blue);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-card);
-    padding: 1.5rem 1.75rem;
-    margin-bottom: 1rem;
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-subtle);
+    padding: 20px 24px;
+    margin-bottom: 16px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1.5rem;
+    gap: 24px;
     flex-wrap: wrap;
 }
 
 .ca-hero-content {
-    max-width: 680px;
+    max-width: 640px;
 }
 
 .ca-hero-eyebrow {
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 0.7rem;
+    font-weight: 600;
     letter-spacing: 0.08em;
-    color: var(--primary-blue);
+    color: var(--accent);
     text-transform: uppercase;
-    margin-bottom: 0.45rem;
+    margin-bottom: 8px;
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 6px;
 }
 
 .ca-hero-title {
-    font-size: 1.65rem;
-    font-weight: 700;
+    font-size: 1.45rem;
+    font-weight: 600;
     letter-spacing: -0.025em;
-    color: var(--primary-navy);
-    line-height: 1.2;
-    margin: 0 0 0.45rem 0;
+    color: var(--text-primary);
+    line-height: 1.25;
+    margin: 0 0 8px 0;
 }
 
 .ca-hero-subtitle {
-    font-size: 0.94rem;
+    font-size: 0.9rem;
     color: var(--text-secondary);
-    line-height: 1.55;
+    line-height: 1.5;
     margin: 0;
 }
 
 .ca-hero-meta {
     display: grid;
-    grid-template-columns: repeat(2, minmax(145px, 1fr));
-    gap: 0.65rem;
+    grid-template-columns: repeat(2, minmax(140px, 1fr));
+    gap: 8px;
     flex-shrink: 0;
 }
 
@@ -234,33 +403,47 @@ footer {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    padding: 0.6rem 0.85rem;
+    padding: 8px 12px;
 }
 
 .ca-hero-stat-label {
     font-size: 0.68rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    margin-bottom: 0.15rem;
+    margin-bottom: 2px;
 }
 
 .ca-hero-stat-val {
-    font-size: 0.88rem;
-    font-weight: 700;
-    color: var(--primary-navy);
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text-primary);
     font-variant-numeric: tabular-nums;
 }
 
-/* Standardized Module Page Header */
+@media (max-width: 768px) {
+    .ca-hero {
+        padding: 16px;
+        gap: 16px;
+    }
+
+    .ca-hero-meta {
+        width: 100%;
+    }
+}
+
+/* ==========================================================================
+   Page Headers
+   ========================================================================== */
+
 .ca-page-header {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 1rem;
-    padding: 0.25rem 0 0.85rem 0;
-    margin-bottom: 1rem;
+    gap: 16px;
+    padding: 4px 0 16px 0;
+    margin-bottom: 16px;
     border-bottom: 1px solid var(--border-color);
     flex-wrap: wrap;
 }
@@ -268,52 +451,58 @@ footer {
 .ca-page-eyebrow {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.72rem;
-    font-weight: 700;
+    gap: 6px;
+    font-size: 0.7rem;
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--primary-blue);
-    margin-bottom: 0.3rem;
+    color: var(--accent);
+    margin-bottom: 4px;
 }
 
 .ca-page-title {
-    font-size: 1.48rem;
-    font-weight: 700;
+    font-size: 1.38rem;
+    font-weight: 600;
     letter-spacing: -0.02em;
-    color: var(--primary-navy);
+    color: var(--text-primary);
     margin: 0;
     line-height: 1.25;
 }
 
 .ca-page-subtitle {
-    font-size: 0.92rem;
-    font-weight: 400;
+    font-size: 0.88rem;
     color: var(--text-secondary);
-    margin: 0.28rem 0 0 0;
+    margin: 4px 0 0 0;
     line-height: 1.45;
-    max-width: 780px;
+    max-width: 760px;
 }
 
 .ca-data-tag {
     font-size: 0.72rem;
-    font-weight: 600;
-    color: var(--primary-navy);
+    font-weight: 500;
+    color: var(--text-secondary);
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 999px;
-    padding: 0.28rem 0.72rem;
+    padding: 4px 12px;
     white-space: nowrap;
 }
 
-/* KPI Cards */
+/* ==========================================================================
+   KPI Cards
+   ========================================================================== */
+
 .ca-kpi-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-card);
-    padding: 1rem 1.15rem;
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-subtle);
+    padding: 16px;
+    min-height: 112px;
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     transition: border-color 0.15s ease;
 }
 
@@ -325,274 +514,320 @@ footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.55rem;
+    gap: 8px;
+    margin-bottom: 8px;
 }
 
 .ca-kpi-label {
-    font-size: 0.8rem;
-    font-weight: 600;
+    font-size: 0.78rem;
+    font-weight: 500;
     color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
 }
 
 .ca-kpi-badge {
     font-size: 0.68rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-secondary);
     background-color: var(--bg-surface);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    padding: 0.12rem 0.48rem;
+    padding: 2px 8px;
     white-space: nowrap;
 }
 
 .ca-kpi-value {
-    font-size: 1.65rem;
-    font-weight: 700;
+    font-size: 1.55rem;
+    font-weight: 600;
     letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
-    color: var(--primary-navy);
-    line-height: 1.15;
-    margin-bottom: 0.35rem;
+    color: var(--text-primary);
+    line-height: 1.2;
+    margin-bottom: 4px;
 }
 
 .ca-kpi-caption {
-    font-size: 0.77rem;
+    font-size: 0.76rem;
     color: var(--text-secondary);
-    line-height: 1.38;
+    line-height: 1.4;
 }
 
 .ca-sev-dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    margin-right: 0.42rem;
+    margin-right: 6px;
     vertical-align: middle;
     flex-shrink: 0;
 }
 
-/* Bordered Card Containers */
+/* ==========================================================================
+   Bordered Card Containers (Clean, Avoids Heavy Nesting)
+   ========================================================================== */
+
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background-color: var(--bg-card);
-    border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius) !important;
-    box-shadow: var(--shadow-card);
-    padding: 1rem 1.15rem !important;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-subtle);
+    padding: 16px;
 }
 
-/* Panel & Question-Based Chart Headers */
+/* Keep nested bordered containers flat so cards do not feel stacked */
+div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlockBorderWrapper"] {
+    background-color: var(--bg-surface);
+    box-shadow: none;
+    padding: 12px;
+}
+
+/* ==========================================================================
+   Panel & Chart Headers
+   ========================================================================== */
+
 .ca-panel-header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 0.75rem;
-    margin-bottom: 0.65rem;
+    gap: 12px;
+    margin-bottom: 12px;
 }
 
 .ca-panel-title-wrap {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 8px;
 }
 
 .ca-panel-title {
-    font-size: 1rem;
+    font-size: 0.96rem;
     font-weight: 600;
-    color: var(--primary-navy);
+    color: var(--text-primary);
     margin: 0;
-    line-height: 1.3;
+    line-height: 1.35;
     letter-spacing: -0.01em;
 }
 
 .ca-panel-subtitle {
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     color: var(--text-secondary);
-    margin: 0.2rem 0 0 0;
-    line-height: 1.42;
+    margin: 4px 0 0 0;
+    line-height: 1.4;
 }
 
 .ca-panel-tag {
-    font-size: 0.69rem;
-    font-weight: 600;
+    font-size: 0.68rem;
+    font-weight: 500;
     color: var(--text-secondary);
     background-color: var(--bg-surface);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    padding: 0.16rem 0.52rem;
+    padding: 2px 8px;
     white-space: nowrap;
 }
 
-/* Compact Chart Explanation Block (KEY INSIGHT / HOW THIS HELPS / RECOMMENDED ACTION) */
+/* ==========================================================================
+   Compact Chart Explanation Box
+   ========================================================================== */
+
 .ca-explain-box {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    padding: 0.72rem 0.9rem;
-    margin-top: 0.55rem;
-    margin-bottom: 0.35rem;
+    padding: 12px;
+    margin-top: 8px;
+    margin-bottom: 8px;
     display: flex;
     flex-direction: column;
-    gap: 0.42rem;
+    gap: 8px;
 }
 
 .ca-explain-row {
     display: flex;
     align-items: flex-start;
-    gap: 0.55rem;
-    font-size: 0.82rem;
-    line-height: 1.42;
+    gap: 8px;
+    font-size: 0.8rem;
+    line-height: 1.45;
     color: var(--text-primary);
 }
 
 .ca-explain-dot {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    margin-top: 0.38rem;
+    margin-top: 6px;
     flex-shrink: 0;
 }
 
 .ca-explain-label {
-    font-size: 0.71rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
-    margin-right: 0.35rem;
+    margin-right: 6px;
     white-space: nowrap;
 }
 
-/* Overview Spotlight Banner */
+/* Single-line takeaway utility for quieter visual hierarchy */
+.ca-takeaway {
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    background-color: var(--bg-main);
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    padding: 8px 12px;
+    margin: 8px 0;
+}
+
+/* ==========================================================================
+   Overview Spotlight & Module Cards
+   ========================================================================== */
+
 .ca-spotlight-banner {
     border-bottom: 1px solid var(--border-color);
-    padding-bottom: 0.75rem;
-    margin-bottom: 0.75rem;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
 .ca-spotlight-eyebrow {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 6px;
     font-size: 0.7rem;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--primary-blue);
-    margin-bottom: 0.22rem;
+    color: var(--accent);
+    margin-bottom: 4px;
 }
 
 .ca-spotlight-title {
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--primary-navy);
-    margin: 0 0 0.2rem 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0 0 4px 0;
 }
 
 .ca-spotlight-desc {
-    font-size: 0.83rem;
+    font-size: 0.82rem;
     color: var(--text-secondary);
-    line-height: 1.42;
+    line-height: 1.45;
     margin: 0;
 }
 
 .ca-spotlight-stats {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 0.6rem;
-    margin-bottom: 0.75rem;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 640px) {
+    .ca-spotlight-stats {
+        grid-template-columns: 1fr;
+    }
 }
 
 .ca-mini-stat {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    padding: 0.55rem 0.75rem;
+    padding: 8px 12px;
 }
 
 .ca-mini-stat-label {
-    font-size: 0.72rem;
-    font-weight: 600;
+    font-size: 0.7rem;
+    font-weight: 500;
     color: var(--text-secondary);
-    margin-bottom: 0.15rem;
+    margin-bottom: 2px;
 }
 
 .ca-mini-stat-val {
-    font-size: 1.02rem;
-    font-weight: 700;
+    font-size: 0.98rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: var(--primary-navy);
+    color: var(--text-primary);
 }
 
-/* Section Label & Module Cards */
 .ca-section-label {
-    font-size: 0.75rem;
-    font-weight: 700;
+    font-size: 0.72rem;
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--text-secondary);
-    margin: 0.4rem 0 0.65rem 0;
+    margin: 8px 0 8px 0;
 }
 
 .ca-mod-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-card);
-    padding: 0.95rem 1rem 0.85rem 1rem;
-    min-height: 150px;
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-subtle);
+    padding: 16px;
+    min-height: 144px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    margin-bottom: 0.45rem;
+    margin-bottom: 8px;
+    transition: border-color 0.15s ease;
+}
+
+.ca-mod-card:hover {
+    border-color: var(--border-hover);
 }
 
 .ca-mod-card--hero {
-    border-top: 3px solid var(--primary-blue);
+    border-top: 2px solid var(--accent);
 }
 
 .ca-mod-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 0.55rem;
+    margin-bottom: 8px;
 }
 
 .ca-mod-num {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--primary-blue);
-    background-color: rgba(37, 99, 235, 0.08);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--accent);
+    background-color: var(--accent-soft);
     border-radius: 6px;
-    padding: 0.12rem 0.45rem;
+    padding: 2px 8px;
 }
 
 .ca-mod-title {
-    font-size: 0.88rem;
+    font-size: 0.86rem;
     font-weight: 600;
-    color: var(--primary-navy);
+    color: var(--text-primary);
     line-height: 1.3;
-    margin-bottom: 0.3rem;
+    margin-bottom: 4px;
 }
 
 .ca-mod-desc {
     font-size: 0.78rem;
     color: var(--text-secondary);
-    line-height: 1.42;
+    line-height: 1.45;
 }
 
-/* Finding Cards */
+/* ==========================================================================
+   Finding Cards
+   ========================================================================== */
+
 .ca-finding-item {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
-    border-left-width: 4px;
+    border-left-width: 3px;
     border-radius: var(--radius-sm);
-    padding: 0.85rem 1rem;
-    margin-bottom: 0.6rem;
+    padding: 12px 16px;
+    margin-bottom: 8px;
 }
 
 .ca-finding-item:last-child {
@@ -603,21 +838,21 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    margin-bottom: 0.32rem;
+    gap: 8px;
+    margin-bottom: 4px;
     flex-wrap: wrap;
 }
 
 .ca-finding-title {
-    font-size: 0.88rem;
+    font-size: 0.86rem;
     font-weight: 600;
-    color: var(--primary-navy);
+    color: var(--text-primary);
 }
 
 .ca-finding-sev {
-    font-size: 0.7rem;
-    font-weight: 600;
-    padding: 0.12rem 0.5rem;
+    font-size: 0.68rem;
+    font-weight: 500;
+    padding: 2px 8px;
     border-radius: 999px;
     border: 1px solid var(--border-color);
     background-color: var(--bg-card);
@@ -626,9 +861,9 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 .ca-finding-desc {
     font-size: 0.82rem;
-    color: var(--text-primary);
-    line-height: 1.45;
-    margin-bottom: 0.38rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin-bottom: 8px;
 }
 
 .ca-finding-evidence {
@@ -636,33 +871,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 0.72rem;
     color: var(--text-secondary);
     border-top: 1px solid var(--border-color);
-    padding-top: 0.35rem;
+    padding-top: 6px;
 }
 
-/* Empty & Placeholder Boxes */
+/* ==========================================================================
+   Empty States & Legends
+   ========================================================================== */
+
 .ca-empty-box {
     background-color: var(--bg-main);
     border: 1px dashed var(--border-hover);
     border-radius: var(--radius-sm);
-    padding: 1.7rem 1.25rem;
+    padding: 24px 16px;
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.45rem;
+    gap: 8px;
 }
 
 .ca-empty-title {
-    font-size: 0.92rem;
+    font-size: 0.9rem;
     font-weight: 600;
-    color: var(--primary-navy);
+    color: var(--text-primary);
 }
 
 .ca-empty-text {
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     color: var(--text-secondary);
-    max-width: 480px;
+    max-width: 460px;
     line-height: 1.5;
 }
 
@@ -673,73 +911,790 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    padding: 0.22rem 0.58rem;
-    margin-top: 0.15rem;
+    padding: 4px 8px;
 }
 
-/* Risk Legend */
 .ca-legend {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 1rem;
-    padding: 0.58rem 0.85rem;
+    gap: 16px;
+    padding: 8px 12px;
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    margin-top: 0.6rem;
+    margin-top: 8px;
 }
 
 .ca-legend-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
+    gap: 6px;
+    font-size: 0.76rem;
     color: var(--text-secondary);
     font-weight: 500;
 }
 
-/* Expanders */
-div[data-testid="stExpander"] {
-    background-color: var(--bg-card) !important;
-    border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius-sm) !important;
-}
+/* ==========================================================================
+   Streamlit Native Widgets (Restrained Dark Polish)
+   ========================================================================== */
 
-/* Secondary Buttons */
-div[data-testid="stButton"] button[kind="secondary"] {
+div[data-testid="stExpander"] {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    color: var(--primary-navy);
-    font-size: 0.82rem;
+}
+
+div[data-testid="stButton"] button[kind="secondary"],
+div[data-testid="stDownloadButton"] button {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    font-weight: 500;
+    min-height: 36px;
+}
+
+div[data-testid="stButton"] button[kind="secondary"]:hover,
+div[data-testid="stDownloadButton"] button:hover {
+    border-color: var(--accent-border);
+    color: var(--accent);
+    background-color: var(--accent-soft);
+}
+
+div[data-testid="stButton"] button[kind="primary"] {
+    background-color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    color: #0B1120;
+    font-size: 0.8rem;
+    font-weight: 600;
+    min-height: 36px;
+}
+
+div[data-testid="stMetric"] {
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+}
+
+/* ==========================================================================
+   Storytelling Components (Minimal Text, High Clarity)
+   ========================================================================== */
+
+.ca-story-header {
+    padding: 8px 0 16px 0;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.ca-story-stage {
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 4px;
+}
+
+.ca-story-question {
+    font-size: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+    line-height: 1.25;
+    margin: 0;
+}
+
+.ca-story-subtitle {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    margin: 6px 0 0 0;
+}
+
+.ca-min-kpi {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    min-height: 100px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.ca-min-kpi-label {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.ca-min-kpi-value {
+    font-size: 1.6rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    line-height: 1.15;
+}
+
+.ca-min-kpi-caption {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin-top: 6px;
+    line-height: 1.35;
+}
+
+.ca-insight-heading {
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+    line-height: 1.35;
+    margin: 8px 0 6px 0;
+}
+
+.ca-action-box {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    margin: 10px 0 8px 0;
+}
+
+.ca-action-box--caution {
+    border-left-color: var(--warning);
+}
+
+.ca-action-box--neutral {
+    border-left-color: #64748B;
+}
+
+.ca-action-label {
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 4px;
+}
+
+.ca-action-label--caution {
+    color: var(--warning);
+}
+
+.ca-action-label--neutral {
+    color: var(--text-secondary);
+}
+
+.ca-action-text {
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    line-height: 1.4;
+}
+
+.ca-action-evidence {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    margin-top: 4px;
+    line-height: 1.35;
+}
+
+.ca-progress-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 0 12px 0;
+    margin-bottom: 8px;
+    font-size: 0.76rem;
+}
+
+.ca-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
     font-weight: 500;
 }
 
-div[data-testid="stButton"] button[kind="secondary"]:hover {
-    border-color: var(--primary-blue);
-    color: var(--primary-blue);
-    background-color: var(--bg-main);
+.ca-step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid var(--border-hover);
+    background-color: transparent;
 }
 
-/* Footer */
+.ca-step--current {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.ca-step--current .ca-step-dot {
+    border-color: var(--accent);
+    background-color: var(--accent);
+}
+
+.ca-step--visited {
+    color: var(--text-primary);
+}
+
+.ca-step--visited .ca-step-dot {
+    border-color: var(--success);
+    background-color: var(--success);
+}
+
+.ca-step-arrow {
+    color: var(--border-hover);
+    font-size: 0.72rem;
+}
+
+.ca-limitation {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-left: 2px solid var(--warning);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px;
+    margin: 8px 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.ca-limitation-tag {
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--warning);
+    white-space: nowrap;
+}
+
+.ca-simple-empty {
+    background-color: var(--bg-main);
+    border: 1px dashed var(--border-hover);
+    border-radius: var(--radius-sm);
+    padding: 16px;
+    text-align: center;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    margin: 8px 0;
+}
+
+/* Executive Homepage Opening Hook (no banner, gradient, or illustration) */
+.ca-exec-hook {
+    padding: 40px 0 32px 0;
+    max-width: 780px;
+}
+
+.ca-exec-title {
+    font-size: 2.85rem;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.ca-hook-accent {
+    color: var(--accent);
+}
+
+.ca-exec-subtitle {
+    font-size: 0.92rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+    margin: 16px 0 0 0;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.ca-exec-section-gap {
+    height: 16px;
+}
+
+.ca-exec-takeaway-row {
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+    padding: 12px 0;
+    line-height: 1.5;
+}
+
+.ca-exec-future-space {
+    height: 16px;
+}
+
+/* Priority Investigation Card (single primary interactive element on Home) */
+.ca-priority-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.ca-priority-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+.ca-priority-period {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.ca-priority-title {
+    font-size: 1.32rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    line-height: 1.25;
+    margin: 0;
+}
+
+.ca-priority-loc {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    margin: 4px 0 12px 0;
+}
+
+.ca-priority-stats {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 24px;
+    padding-bottom: 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.ca-inline-stat {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.ca-inline-stat-val {
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.ca-inline-stat-lbl {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.ca-priority-takeaway {
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    margin: 4px 0 4px 0;
+    line-height: 1.45;
+}
+
+.ca-priority-note {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin: 0 0 8px 0;
+    line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+    .ca-exec-hook {
+        padding: 24px 0 24px 0;
+    }
+
+    .ca-exec-title {
+        font-size: 2rem;
+    }
+}
+
+/* Guided Investigation Transition Bar (minimal divider + one primary CTA) */
+.st-key-ca_inv_transition {
+    border-top: 1px solid var(--border-color);
+    padding: 16px 0 8px 0;
+    margin: 20px 0 12px 0;
+}
+
+.ca-trans-question {
+    font-size: 0.96rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    line-height: 1.35;
+}
+
+/* Shared Executive scope line & standardized disclaimer spacing */
+.ca-scope-line,
+.ca-find-period {
+    font-size: 0.79rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+    .st-key-ca_top_nav button {
+        font-size: 0.76rem;
+        padding: 6px 8px;
+        min-height: 32px;
+    }
+
+    .ca-story-question {
+        font-size: 1.25rem;
+    }
+
+    .ca-min-kpi {
+        padding: 12px;
+        min-height: 84px;
+    }
+
+    .ca-min-kpi-label {
+        font-size: 0.72rem;
+        flex-wrap: wrap;
+    }
+
+    .ca-min-kpi-value {
+        font-size: 1.3rem;
+        overflow-wrap: break-word;
+    }
+
+    .ca-scope-line,
+    .ca-find-period {
+        font-size: 0.74rem;
+    }
+}
+
+.ca-cal-legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    margin: 4px 0 8px 0;
+}
+
+.ca-cal-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.ca-cal-note {
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    margin: 4px 0 16px 0;
+    line-height: 1.45;
+}
+
+.ca-find-limitation {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    margin: 4px 0 16px 0;
+    line-height: 1.4;
+}
+
+/* 02 Verify — Compact 100% Stacked Documentation Bar Legend */
+.ca-dqi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(120px, 1fr));
+    gap: 12px;
+    padding: 8px 0 4px 0;
+}
+
+@media (max-width: 640px) {
+    .ca-dqi-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.ca-dqi-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ca-dqi-item-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.ca-dqi-item-val {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    padding-left: 13px;
+}
+
+/* 03 Connect — Relationship Strip (non-causal connector) */
+.ca-rel-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+}
+
+.ca-rel-node {
+    flex: 1 1 160px;
+    min-width: 140px;
+}
+
+.ca-rel-node-right {
+    text-align: right;
+}
+
+.ca-rel-role {
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+}
+
+.ca-rel-name {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.ca-rel-connector {
+    flex: 1 1 150px;
+    min-width: 130px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.ca-rel-line {
+    width: 100%;
+    height: 0;
+    border-top: 2px dashed var(--text-secondary);
+}
+
+.ca-rel-line-solid {
+    border-top: 2px solid #34D399;
+}
+
+.ca-rel-delay {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.ca-rel-status {
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-hover);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.ca-rel-status-consistent {
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #34D399;
+}
+
+.ca-rel-status-exploratory {
+    border-color: rgba(251, 191, 36, 0.45);
+    color: #FBBF24;
+}
+
+.ca-rel-status-critical {
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #F87171;
+}
+
+/* Adaptive Executive Evidence Colors (Green / Amber / Grey only) */
+.ca-rel-line-green {
+    border-top: 2px solid #34D399;
+}
+
+.ca-rel-line-amber {
+    border-top: 2px dashed #FBBF24;
+}
+
+.ca-rel-line-grey {
+    border-top: 2px dashed #94A3B8;
+}
+
+.ca-rel-status-green {
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #34D399;
+}
+
+.ca-rel-status-amber {
+    border-color: rgba(251, 191, 36, 0.45);
+    color: #FBBF24;
+}
+
+.ca-rel-status-grey {
+    border-color: rgba(148, 163, 184, 0.45);
+    color: #94A3B8;
+}
+
+.ca-ev-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.ca-ev-item {
+    background-color: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-left-width: 3px;
+    border-radius: 8px;
+    padding: 9px 12px;
+}
+
+.ca-ev-green {
+    border-left-color: #34D399;
+}
+
+.ca-ev-amber {
+    border-left-color: #FBBF24;
+}
+
+.ca-ev-grey {
+    border-left-color: #94A3B8;
+}
+
+.ca-ev-label {
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+}
+
+.ca-ev-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+}
+
+.ca-ev-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.ca-ev-dot-green {
+    background-color: #34D399;
+}
+
+.ca-ev-dot-amber {
+    background-color: #FBBF24;
+}
+
+.ca-ev-dot-grey {
+    background-color: #94A3B8;
+}
+
+.ca-ev-detail {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    margin-top: 3px;
+    line-height: 1.35;
+}
+
+.ca-ev-takeaway {
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    line-height: 1.45;
+    margin-top: 10px;
+}
+
+.ca-ev-warn {
+    font-size: 0.76rem;
+    color: #FBBF24;
+    line-height: 1.4;
+    margin-top: 6px;
+}
+
+.ca-ev-limit {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+    margin-top: 6px;
+}
+
+@media (max-width: 640px) {
+    .ca-rel-node-right {
+        text-align: left;
+    }
+
+    .ca-ev-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* ==========================================================================
+   Footer
+   ========================================================================== */
+
 .ca-footer {
-    margin-top: 2rem;
-    padding-top: 0.9rem;
+    margin-top: 32px;
+    padding-top: 16px;
     border-top: 1px solid var(--border-color);
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    font-size: 0.76rem;
+    gap: 8px;
+    font-size: 0.74rem;
     color: var(--text-secondary);
 }
 
 .ca-footer-left {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 8px;
     flex-wrap: wrap;
 }
 

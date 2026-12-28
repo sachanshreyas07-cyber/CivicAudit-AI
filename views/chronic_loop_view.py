@@ -1,5 +1,6 @@
 """Module 01 (Hero): Chronic Loop & Waste Estimator page view."""
 
+from html import escape
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -9,19 +10,35 @@ import config
 from components.cards import (
     render_finding_card,
     render_kpi_row,
+    render_minimal_kpi_row,
     render_panel_header,
+    render_recommended_action,
 )
 from components.charts import (
     apply_civic_theme,
     build_dual_series_chart,
     render_chart_or_empty,
 )
-from components.explain import render_chart_explanation, render_how_calculated, safe_pct
-from components.layout import render_page_header
+from components.explain import (
+    get_issue_limitation,
+    humanize_issue_label,
+    render_chart_explanation,
+    render_how_calculated,
+    safe_pct,
+)
+from components.layout import (
+    format_month_range,
+    get_view_mode,
+    render_filter_mismatch_notice,
+    render_investigation_transition,
+    render_page_header,
+    render_story_header,
+)
 from components.placeholders import (
     render_data_table,
     render_empty_state,
     render_methodology_section,
+    render_simple_empty_state,
 )
 from config import PAGE_MAP, THEME
 from src.chronic_loop import (
@@ -311,7 +328,7 @@ def _build_top_groups_bar_chart(ranking_df: pd.DataFrame) -> Optional["go.Figure
     )
     apply_civic_theme(fig, height=320, x_title="Distinct Complaint Days", y_title="Rank · Ward & Issue")
     fig.update_layout(hovermode="closest")
-    fig.update_xaxes(showgrid=True, gridcolor="#E2E8F0")
+    fig.update_xaxes(showgrid=True, gridcolor=THEME["border"])
     fig.update_yaxes(showgrid=False, autorange="reversed")
     return fig
 
@@ -376,8 +393,729 @@ def _render_priority_investigation(
     )
 
 
+def _format_month_full(ym_str: Optional[str]) -> str:
+    """Format 'YYYY-MM' as 'Dec 2025' safely."""
+    if not ym_str:
+        return ""
+    try:
+        return pd.Period(str(ym_str), freq="M").strftime("%b %Y")
+    except Exception:
+        return str(ym_str)
+
+
+def _format_period_range(start_m: Optional[str], end_m: Optional[str]) -> str:
+    """Format start/end YYYY-MM into a human-readable period range."""
+    if not start_m or not end_m:
+        return "Period unavailable"
+    if str(start_m) == str(end_m):
+        return _format_month_full(start_m)
+    return f"{_format_month_full(start_m)} – {_format_month_full(end_m)}"
+
+
+def _get_daily_counts_for_window(
+    df: pd.DataFrame,
+    zone: str,
+    ward: str,
+    category: str,
+    subcategory: str,
+    start_m: str,
+    end_m: str,
+) -> pd.Series:
+    """Return a Series indexed by every calendar day in start_m..end_m with actual complaint counts."""
+    start_day = pd.Period(str(start_m), freq="M").start_time.floor("D")
+    end_day = pd.Period(str(end_m), freq="M").end_time.floor("D")
+    all_days = pd.date_range(start=start_day, end=end_day, freq="D")
+
+    work = df[[config.COL_ZONE, config.COL_WARD, config.COL_CATEGORY, config.COL_SUBCATEGORY, config.COL_CREATED_AT]].copy()
+    work[config.COL_CREATED_AT] = pd.to_datetime(work[config.COL_CREATED_AT], errors="coerce")
+    work = work.dropna(subset=[config.COL_CREATED_AT])
+    work["day"] = work[config.COL_CREATED_AT].dt.floor("D")
+    work = work[(work["day"] >= start_day) & (work["day"] <= end_day)]
+
+    for col, val, all_lbl in [
+        (config.COL_ZONE, zone, "All Zones"),
+        (config.COL_WARD, ward, "All Wards"),
+        (config.COL_CATEGORY, category, "All Categories"),
+        (config.COL_SUBCATEGORY, subcategory, "All Subcategories"),
+    ]:
+        if val != all_lbl:
+            work = work[work[col].astype(str).str.strip().str.lower() == str(val).strip().lower()]
+
+    if work.empty:
+        return pd.Series(0, index=all_days, dtype=int)
+
+    counts = work.groupby("day").size()
+    return counts.reindex(all_days, fill_value=0).astype(int)
+
+
+def _build_daily_calendar_heatmap(daily_series: pd.Series) -> Optional["go.Figure"]:
+    """Build a GitHub-style Mon-Sun daily complaint calendar heatmap using THEME tokens."""
+    if go is None or daily_series is None or daily_series.empty:
+        return None
+
+    start_day = daily_series.index.min()
+    end_day = daily_series.index.max()
+    # Align grid to Monday of the first week through Sunday of the last week.
+    grid_start = start_day - pd.Timedelta(days=start_day.weekday())
+    grid_end = end_day + pd.Timedelta(days=(6 - end_day.weekday()))
+    total_weeks = int(((grid_end - grid_start).days + 1) // 7)
+
+    weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    z_grid = [[None for _ in range(total_weeks)] for _ in range(7)]
+    text_grid = [["" for _ in range(total_weeks)] for _ in range(7)]
+
+    for day, count in daily_series.items():
+        offset = int((day - grid_start).days)
+        w_idx = offset // 7
+        d_idx = offset % 7
+        cnt = int(count)
+        z_grid[d_idx][w_idx] = cnt
+        word = "complaint" if cnt == 1 else "complaints"
+        text_grid[d_idx][w_idx] = f"<b>{day.strftime('%a, %d %b %Y')}</b><br>{cnt:,} {word}"
+
+    # Place one month tick label at the first week containing day 1 (or grid_start).
+    tick_vals: List[int] = []
+    tick_labels: List[str] = []
+    seen_months = set()
+    for day in daily_series.index:
+        ym = (day.year, day.month)
+        if ym not in seen_months:
+            seen_months.add(ym)
+            w_idx = int((day - grid_start).days) // 7
+            tick_vals.append(w_idx)
+            tick_labels.append(day.strftime("%b"))
+
+    max_val = max(1, int(daily_series.max()))
+    fig = go.Figure(
+        data=[
+            go.Heatmap(
+                z=z_grid,
+                x=list(range(total_weeks)),
+                y=weekdays,
+                text=text_grid,
+                hovertemplate="%{text}<extra></extra>",
+                colorscale=[
+                    [0.0, THEME["bg_surface"]],
+                    [0.01, "#0C4A6E"],
+                    [0.45, THEME["accent_muted"]],
+                    [1.0, THEME["accent"]],
+                ],
+                zmin=0,
+                zmax=max_val,
+                showscale=False,
+                xgap=3,
+                ygap=3,
+            )
+        ]
+    )
+    fig.update_layout(
+        height=205,
+        margin=dict(l=40, r=8, t=26, b=8),
+        paper_bgcolor=THEME["bg_card"],
+        plot_bgcolor=THEME["bg_card"],
+        hoverlabel=dict(
+            bgcolor=THEME["bg_main"],
+            bordercolor=THEME["border_hover"],
+            font=dict(size=12, color=THEME["text_primary"]),
+        ),
+    )
+    fig.update_xaxes(
+        side="top",
+        tickmode="array",
+        tickvals=tick_vals,
+        ticktext=tick_labels,
+        showgrid=False,
+        zeroline=False,
+        showline=False,
+        tickfont=dict(size=11, color=THEME["text_secondary"]),
+    )
+    fig.update_yaxes(
+        autorange="reversed",
+        showgrid=False,
+        zeroline=False,
+        showline=False,
+        tickfont=dict(size=11, color=THEME["text_secondary"]),
+    )
+    return fig
+
+
+def _build_monthly_complaints_chart(monthly_trend_df: pd.DataFrame) -> Optional["go.Figure"]:
+    """Build a compact monthly complaint count bar chart for progressive disclosure."""
+    if go is None or monthly_trend_df is None or monthly_trend_df.empty:
+        return None
+
+    labels = [
+        pd.Period(str(m), freq="M").strftime("%b %y")
+        for m in monthly_trend_df["year_month"].tolist()
+    ]
+    counts = [int(v) for v in monthly_trend_df["total_complaints"].tolist()]
+    bursts = [int(v) for v in monthly_trend_df["burst_days"].tolist()]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=labels,
+                y=counts,
+                customdata=bursts,
+                marker=dict(color=THEME["accent"], line=dict(width=0)),
+                hovertemplate="<b>%{x}</b><br>%{y:,} complaints<br>High-volume days (5+): %{customdata}<extra></extra>",
+            )
+        ]
+    )
+    apply_civic_theme(fig, height=230, x_title="", y_title="Complaints")
+    fig.update_xaxes(showgrid=False)
+    return fig
+
+
+def _build_exec_narrative(
+    monthly_trend_df: pd.DataFrame,
+    subcategory: str,
+    sel_months: int,
+    is_single_group: bool,
+) -> Tuple[str, str, str]:
+    """Generate dynamic (question, subtitle, recommended_action) from actual trend data.
+
+    Compares the latest 3 complete months against the preceding 3 complete months
+    when at least 6 complete months are available, and distinguishes recent trend
+    from peak-to-latest change. Refers to recorded complaints, not confirmed
+    recurring physical failures.
+    """
+    if monthly_trend_df is None or monthly_trend_df.empty or sel_months <= 0:
+        return (
+            "How has complaint reporting changed?",
+            "Not enough complete calendar months to assess trends yet.",
+            "Switch to historical records or broaden filters to review complete monthly trends.",
+        )
+
+    if not is_single_group:
+        return (
+            "Which civic issues keep coming back?",
+            "Select a single ward and issue to inspect its daily recorded complaints.",
+            "Focus field checks on the highest-ranked groups of recorded complaints first.",
+        )
+
+    issue_label = humanize_issue_label(subcategory)
+    counts = [int(c) for c in monthly_trend_df["total_complaints"].tolist()]
+    months = [str(m) for m in monthly_trend_df["year_month"].tolist()]
+    active_months = 0
+    for c in counts:
+        if c > 0:
+            active_months += 1
+
+    month_word = "month" if sel_months == 1 else "months"
+    if active_months == sel_months:
+        persistence = f"In all {sel_months} {month_word}"
+    else:
+        persistence = f"In {active_months} of {sel_months} {month_word}"
+
+    question = "How has complaint reporting changed?"
+    peak_val = max(counts)
+    peak_idx = counts.index(peak_val)
+    peak_name = pd.Period(months[peak_idx], freq="M").strftime("%b %Y")
+    latest_val = counts[-1]
+    latest_name = pd.Period(months[-1], freq="M").strftime("%b %Y")
+
+    has_peak_decline = False
+    peak_drop_pct = 0.0
+    peak_note = ""
+    if peak_val > 0 and peak_idx < len(counts) - 1:
+        peak_drop_pct = ((peak_val - latest_val) / peak_val) * 100.0
+        has_peak_decline = peak_drop_pct >= 20.0
+        peak_note = (
+            f"down {peak_drop_pct:.0f}% from the {peak_name} peak "
+            f"({peak_val:,} to {latest_val:,})"
+        )
+    elif peak_val > 0 and peak_idx == len(counts) - 1:
+        peak_note = f"latest month ({latest_name}, {latest_val:,}) is the period peak"
+
+    # Compare latest 3 complete months against preceding 3 when >= 6 months exist.
+    if len(counts) >= 6:
+        recent_3 = sum(counts[-3:])
+        prev_3 = sum(counts[-6:-3])
+        recent_range = (
+            f"{pd.Period(months[-3], freq='M').strftime('%b')}–"
+            f"{pd.Period(months[-1], freq='M').strftime('%b %Y')}"
+        )
+        prev_range = (
+            f"{pd.Period(months[-6], freq='M').strftime('%b')}–"
+            f"{pd.Period(months[-4], freq='M').strftime('%b %Y')}"
+        )
+
+        if prev_3 == 0:
+            if recent_3 > 0:
+                subtitle = (
+                    f"{persistence}. Recent 3 months ({recent_range}: {recent_3:,} recorded) "
+                    f"rose from 0 in {prev_range}."
+                )
+                action = (
+                    "Inspect affected locations and review recorded complaints "
+                    "where reporting recently resumed."
+                )
+            else:
+                subtitle = (
+                    f"{persistence}. Zero complaints were recorded across the latest "
+                    "6 complete months."
+                )
+                action = (
+                    "Verify reporting activity and ticket status rather than assuming "
+                    "the issue is resolved."
+                )
+            return question, subtitle, action
+
+        recent_change_pct = ((recent_3 - prev_3) / prev_3) * 100.0
+        if recent_change_pct >= 15.0:
+            if has_peak_decline:
+                subtitle = (
+                    f"{persistence}. Recent 3 months rose {recent_change_pct:.0f}% vs preceding 3 "
+                    f"({recent_range}: {recent_3:,} vs {prev_range}: {prev_3:,}), "
+                    f"though {latest_name} is {peak_note}."
+                )
+                action = (
+                    "Monitor recorded complaints closely; recent reporting rose even though "
+                    "monthly counts remain below the earlier peak."
+                )
+            else:
+                subtitle = (
+                    f"{persistence}. Recent 3 months rose {recent_change_pct:.0f}% vs preceding 3 "
+                    f"({recent_range}: {recent_3:,} vs {prev_range}: {prev_3:,})."
+                )
+                action = (
+                    "Inspect affected locations and review recorded complaints where "
+                    "recent reporting is rising."
+                )
+            return question, subtitle, action
+
+        if recent_change_pct <= -15.0:
+            extra_peak = f" {latest_name} is {peak_note}." if has_peak_decline else ""
+            subtitle = (
+                f"{persistence}. Recent 3 months fell {abs(recent_change_pct):.0f}% vs preceding 3 "
+                f"({recent_range}: {recent_3:,} vs {prev_range}: {prev_3:,}).{extra_peak}"
+            )
+            action = (
+                "Review recent maintenance records and verify whether lower recorded "
+                "complaints persist (lower counts do not confirm resolution)."
+            )
+            return question, subtitle, action
+
+        # Mixed / steady recent 3 months (-15% to +15%)
+        if has_peak_decline:
+            subtitle = (
+                f"{persistence}. Recent 3 months stayed close to the preceding 3 "
+                f"({recent_change_pct:+.0f}%: {recent_3:,} vs {prev_3:,}), "
+                f"while {latest_name} is {peak_note}."
+            )
+            action = (
+                "Monitor recorded complaints to check whether the lower level after "
+                "the earlier peak holds."
+            )
+        else:
+            subtitle = (
+                f"{persistence}. Recent 3 months stayed close to the preceding 3 "
+                f"({recent_change_pct:+.0f}%: {recent_3:,} vs {prev_3:,})."
+            )
+            action = (
+                "Verify whether recorded complaints reflect ongoing field issues or "
+                "separate incidents."
+            )
+        return question, subtitle, action
+
+    # Fewer than 6 complete months: avoid a 3-vs-3 comparison and stay honest.
+    if len(counts) == 1:
+        subtitle = (
+            f"{persistence}. Only 1 complete month is available "
+            f"({latest_name}: {latest_val:,} recorded complaints)."
+        )
+        action = "Gather more complete months of recorded complaints before judging trend direction."
+        return question, subtitle, action
+
+    if has_peak_decline:
+        subtitle = (
+            f"{persistence}. Fewer than 6 complete months are available for a 3-month comparison; "
+            f"{latest_name} is {peak_note}."
+        )
+        action = (
+            "Gather more complete months before concluding whether the decline "
+            "in recorded complaints persists."
+        )
+        return question, subtitle, action
+
+    if peak_val > 0 and peak_idx == len(counts) - 1 and latest_val > counts[0]:
+        subtitle = (
+            f"{persistence}. Fewer than 6 complete months are available for a 3-month comparison; "
+            f"{latest_name} reached a period high of {latest_val:,} recorded complaints."
+        )
+        action = "Monitor recorded complaints closely and gather more complete months of history."
+        return question, subtitle, action
+
+    subtitle = (
+        f"{persistence}. Fewer than 6 complete months are available for a 3-month comparison."
+    )
+    action = "Gather more complete months of recorded complaints before judging trend direction."
+    return question, subtitle, action
+
+
+def _render_filter_controls(combos: pd.DataFrame) -> Tuple[str, str, str, str]:
+    """Render cascading Zone -> Ward -> Category -> Subcategory filters sharing cl_* keys."""
+    zone_options = ["All Zones"] + sorted(combos[config.COL_ZONE].unique().tolist())
+    _ensure_valid_selection("cl_zone", zone_options, "All Zones")
+    zone = st.selectbox("Zone", zone_options, key="cl_zone")
+
+    ward_pool = combos if zone == "All Zones" else combos[combos[config.COL_ZONE] == zone]
+    ward_options = ["All Wards"] + sorted(ward_pool[config.COL_WARD].unique().tolist())
+    _ensure_valid_selection("cl_ward", ward_options, "All Wards")
+    ward = st.selectbox("Ward", ward_options, key="cl_ward")
+
+    cat_pool = ward_pool if ward == "All Wards" else ward_pool[ward_pool[config.COL_WARD] == ward]
+    cat_options = ["All Categories"] + sorted(cat_pool[config.COL_CATEGORY].unique().tolist())
+    _ensure_valid_selection("cl_category", cat_options, "All Categories")
+    category = st.selectbox("Category", cat_options, key="cl_category")
+
+    sub_pool = cat_pool if category == "All Categories" else cat_pool[cat_pool[config.COL_CATEGORY] == category]
+    sub_options = ["All Subcategories"] + sorted(sub_pool[config.COL_SUBCATEGORY].unique().tolist())
+    _ensure_valid_selection("cl_subcategory", sub_options, "All Subcategories")
+    subcategory = st.selectbox("Subcategory", sub_options, key="cl_subcategory")
+
+    st.button("Reset", key="cl_reset", on_click=_reset_chronic_filters, width="stretch")
+    return zone, ward, category, subcategory
+
+
+def _render_cost_simulator(ranking_df: pd.DataFrame) -> Tuple[float, str]:
+    """Render the shared assumption-based exposure simulator controls."""
+    sim_c1, sim_c2, sim_c3 = st.columns([1.2, 1.4, 1.6], gap="medium")
+    with sim_c1:
+        sim_cost = st.number_input(
+            "Assumed Unit Cost (INR)",
+            min_value=0.0,
+            step=250.0,
+            key="cl_unit_cost",
+        )
+    with sim_c2:
+        sim_basis_label = st.radio(
+            "Calculation Basis",
+            ["Unique Days", "Total Complaints"],
+            horizontal=True,
+            key="cl_exposure_basis",
+        )
+    sim_basis_key = _BASIS_MAP.get(sim_basis_label, "unique_days")
+    sim_result = simulate_chronic_exposure(
+        ranking_df,
+        unit_cost_inr=float(sim_cost),
+        basis=sim_basis_key,
+    )
+    with sim_c3:
+        units_n = int(sim_result["total_exposure_units"])
+        unit_word = "unit" if units_n == 1 else "units"
+        if sim_basis_key == "unique_days":
+            basis_plain = "extra reporting days after the first day in each group"
+        else:
+            basis_plain = "extra recorded complaints after the first complaint in each group"
+        st.markdown(
+            f"**Hypothetical Cost Scenario:** {format_inr(sim_result['estimated_exposure_inr'])}\n\n"
+            f"Counts **{units_n:,}** repeat {unit_word} ({basis_plain}) × "
+            f"{format_inr(float(sim_cost))} assumed cost per unit. "
+            "This is a what-if illustration, not actual spending."
+        )
+    st.caption(EXPOSURE_DISCLAIMER)
+    return float(sim_cost), sim_basis_key
+
+
+def _render_ranked_table_section(ranking_df: pd.DataFrame, sim_cost: float, sim_basis_key: str) -> None:
+    """Render ranked persistent complaint groups with CSV download."""
+    if ranking_df is None or ranking_df.empty:
+        render_empty_state(
+            "No ranked groups to display",
+            "Adjust filters or ensure complete calendar months are available.",
+            min_height_px=150,
+        )
+        return
+
+    t_col1, t_col2 = st.columns([3, 1.2], gap="small")
+    with t_col1:
+        show_all = st.checkbox(
+            f"Show All ({len(ranking_df):,} rows)",
+            value=False,
+            key="cl_show_all",
+        )
+
+    basis_col = "unique_days" if sim_basis_key == "unique_days" else "total_complaints"
+    full_table = pd.DataFrame(
+        {
+            "Rank": ranking_df["rank"],
+            "Zone": ranking_df[config.COL_ZONE],
+            "Ward": ranking_df[config.COL_WARD],
+            "Subcategory": ranking_df[config.COL_SUBCATEGORY],
+            "Complaints": ranking_df["total_complaints"],
+            "Days with Reports": ranking_df["unique_days"],
+            "Median Gap (Days)": ranking_df["median_gap_days"].round(1),
+            "Chronicity (%)": ranking_df["monthly_chronicity_index"].round(1),
+            "Exposure (INR)": (
+                (ranking_df[basis_col] - 1).clip(lower=0) * float(sim_cost)
+            ).round(0),
+            "Data Quality Flags": ranking_df.apply(_build_flags_label, axis=1),
+        }
+    )
+
+    with t_col2:
+        csv_bytes = full_table.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="Download CSV",
+            data=csv_bytes,
+            file_name="chronic_loop_ranked_groups.csv",
+            mime="text/csv",
+            key="cl_download_csv",
+        )
+
+    display_table = full_table if show_all else full_table.head(10)
+    render_data_table(
+        display_table,
+        column_config={
+            "Exposure (INR)": st.column_config.NumberColumn(format="₹%.0f"),
+            "Chronicity (%)": st.column_config.NumberColumn(format="%.1f%%"),
+            "Median Gap (Days)": st.column_config.NumberColumn(format="%.1f"),
+        },
+    )
+
+
+def _render_executive_find(df: pd.DataFrame, is_demo: bool) -> None:
+    """Render the minimal, story-driven Executive view for 01 Find."""
+    if "cl_unit_cost" not in st.session_state:
+        st.session_state["cl_unit_cost"] = float(config.DEFAULT_UNIT_COST_INR)
+    if "cl_exposure_basis" not in st.session_state:
+        st.session_state["cl_exposure_basis"] = "Unique Days"
+
+    combos = _get_filter_combos(df, is_demo=is_demo)
+
+    # Render compact Filters popover in a top-right meta row so controls remain accessible.
+    header_slot = st.empty()
+    meta_left, meta_right = st.columns([5.0, 1.3], gap="small", vertical_alignment="center")
+    with meta_right:
+        with st.popover("Filters", help="Filter zone, ward, category, or subcategory", width="stretch"):
+            zone, ward, category, subcategory = _render_filter_controls(combos)
+
+    result = _get_cached_analysis(
+        df,
+        is_demo=is_demo,
+        zone=zone,
+        ward=ward,
+        category=category,
+        subcategory=subcategory,
+    )
+    ranking_df: pd.DataFrame = result["ranking_df"]
+    monthly_trend_df: pd.DataFrame = result["monthly_trend_df"]
+    summary: Dict[str, Any] = result["summary"]
+
+    start_m = summary.get("selected_start_month")
+    end_m = summary.get("selected_end_month")
+    sel_months = int(summary.get("selected_complete_months", 0))
+    period_text = format_month_range(start_m, end_m)
+    if zone == "All Zones":
+        loc_scope = "Citywide"
+    elif ward == "All Wards":
+        loc_scope = f"{zone.title()} Zone"
+    else:
+        loc_scope = f"{ward.title()} ({zone.title()} Zone)"
+    if subcategory != "All Subcategories":
+        issue_scope = subcategory.title()
+    elif category != "All Categories":
+        issue_scope = category.title()
+    else:
+        issue_scope = "All Categories"
+    scope_line = f"{period_text} · {loc_scope} · {issue_scope}"
+    is_single_group = len(ranking_df) == 1
+
+    active_subcat = (
+        str(ranking_df.iloc[0][config.COL_SUBCATEGORY])
+        if is_single_group
+        else (subcategory if subcategory != "All Subcategories" else category)
+    )
+    question, subtitle, action_text = _build_exec_narrative(
+        monthly_trend_df=monthly_trend_df,
+        subcategory=active_subcat,
+        sel_months=sel_months,
+        is_single_group=is_single_group,
+    )
+
+    with header_slot:
+        render_story_header("01 / 05 · FIND", question, subtitle)
+
+    with meta_left:
+        st.html(f'<div class="ca-find-period">{escape(scope_line)}</div>')
+
+    render_filter_mismatch_notice(current_zone=zone, current_ward=ward, current_category=category)
+
+    # Insufficient complete months (e.g., Synthetic Demo Mode)
+    if sel_months == 0 or ranking_df.empty:
+        msg = (
+            "Not enough complete calendar months in the active dataset to analyse recurrence."
+            + (" Switch off Demo Mode in Settings to inspect historical records." if is_demo else "")
+        )
+        render_simple_empty_state(msg)
+        render_investigation_transition("chronic_loop")
+        return
+
+    # Single-group / Active Investigation storytelling experience
+    if is_single_group:
+        daily_series = _get_daily_counts_for_window(
+            df, zone=zone, ward=ward, category=category, subcategory=subcategory,
+            start_m=start_m, end_m=end_m,
+        )
+        total_days = len(daily_series)
+        reporting_days = int((daily_series > 0).sum())
+        zero_days = total_days - reporting_days
+        reporting_pct = safe_pct(reporting_days, total_days)
+        burst_threshold = int(config.CHRONIC_BURST_DAY_THRESHOLD)
+        burst_days = int((daily_series >= burst_threshold).sum())
+        avg_per_active = (
+            float(daily_series[daily_series > 0].mean()) if reporting_days > 0 else 0.0
+        )
+
+        render_minimal_kpi_row(
+            [
+                {
+                    "label": "Days with reports",
+                    "value": f"{reporting_pct:.1f}%",
+                    "caption": f"{reporting_days:,} of {total_days:,} days",
+                },
+                {
+                    "label": "High-volume days",
+                    "value": f"{burst_days:,}",
+                    "caption": f"{burst_threshold}+ complaints in a day",
+                    "severity": "moderate" if burst_days > 0 else None,
+                },
+                {
+                    "label": "Reports per reporting day",
+                    "value": f"{avg_per_active:.2f}",
+                    "caption": f"Peak: {int(daily_series.max()):,} in one day",
+                },
+            ]
+        )
+
+        dur_label = f"{sel_months} MONTH" if sel_months == 1 else f"{sel_months} MONTHS"
+        st.html(f'<div class="ca-section-label">DAILY RECORDED COMPLAINTS · {dur_label}</div>')
+        cal_fig = _build_daily_calendar_heatmap(daily_series)
+        with st.container(border=True):
+            render_chart_or_empty(
+                cal_fig,
+                empty_title="Daily activity unavailable",
+                height_px=190,
+            )
+        st.html(
+            _compact_html(
+                f"""
+                <div class="ca-cal-legend">
+                    <span>No reports</span>
+                    <span class="ca-cal-swatch" style="background-color: {THEME['bg_surface']};"></span>
+                    <span class="ca-cal-swatch" style="background-color: #0C4A6E;"></span>
+                    <span class="ca-cal-swatch" style="background-color: {THEME['accent_muted']};"></span>
+                    <span class="ca-cal-swatch" style="background-color: {THEME['accent']};"></span>
+                    <span>High activity</span>
+                </div>
+                """
+            )
+        )
+        day_word = "day" if zero_days == 1 else "days"
+        st.html(
+            f'<div class="ca-cal-note">Only {zero_days:,} {day_word} had no reported complaints.</div>'
+            if zero_days > 0
+            else '<div class="ca-cal-note">Complaints were reported every single day in this period.</div>'
+        )
+        render_recommended_action(
+            action_text,
+            severity="neutral" if sel_months < 6 else "info",
+        )
+        st.html(
+            f'<div class="ca-find-limitation">{escape(get_issue_limitation(active_subcat))}</div>'
+        )
+    else:
+        # Independent citywide / multi-group browsing view (3 clean KPIs + Top 10 bar chart)
+        total_groups_n = int(summary["total_groups"])
+        rec_groups_n = int(summary["recurring_groups"])
+        rec_share_pct = safe_pct(rec_groups_n, total_groups_n)
+        render_minimal_kpi_row(
+            [
+                {
+                    "label": "Complaints",
+                    "value": f"{int(summary['total_complaints']):,}",
+                    "caption": f"{total_groups_n:,} ward-issue groups",
+                },
+                {
+                    "label": "Recurring groups",
+                    "value": f"{rec_groups_n:,}",
+                    "caption": "2+ days in at least one month",
+                    "severity": "moderate" if rec_groups_n > 0 else None,
+                },
+                {
+                    "label": "Recurring-group share",
+                    "value": f"{rec_share_pct:.1f}%" if total_groups_n > 0 else "N/A",
+                    "caption": f"{rec_groups_n:,} of {total_groups_n:,} groups",
+                },
+            ]
+        )
+        st.html('<div class="ca-section-label">TOP RECURRING ISSUES</div>')
+        with st.container(border=True):
+            render_chart_or_empty(
+                _build_top_groups_bar_chart(ranking_df),
+                empty_title="No persistent groups in selection",
+                height_px=260,
+            )
+        render_recommended_action(
+            action_text,
+            severity="neutral" if sel_months < 6 else "info",
+        )
+
+    # Guided storytelling transition (only visible during active investigation)
+    render_investigation_transition("chronic_loop")
+
+    # Progressive disclosure expanders (compact, closed by default)
+    with st.expander("Explore monthly trends", expanded=False):
+        m_fig = _build_monthly_complaints_chart(monthly_trend_df)
+        render_chart_or_empty(m_fig, empty_title="Monthly trend unavailable", height_px=200)
+
+    with st.expander("Estimate potential repeat-service costs", expanded=False):
+        sim_cost, sim_basis_key = _render_cost_simulator(ranking_df)
+
+    with st.expander("View supporting records", expanded=False):
+        _render_ranked_table_section(ranking_df, sim_cost=sim_cost, sim_basis_key=sim_basis_key)
+
+    render_how_calculated(
+        [
+            "Groups complaints by `Zone Name + Ward Name + Category + Sub Category` across complete calendar months.",
+            "A month counts as recurring when complaints appear on at least 2 distinct days in that month.",
+            f"High-volume days mark dates with {config.CHRONIC_BURST_DAY_THRESHOLD}+ complaints in the same group.",
+            "Incomplete boundary months and non-field (`bbmp ho / non ward`, `unknown`) rows are excluded.",
+        ],
+        limitations=[
+            "Repeated reports in the same ward and category do not prove the same physical asset failed repeatedly.",
+            "Financial figures in the cost estimator are editable assumptions, not audited municipal spending.",
+        ],
+        title="How is recurrence calculated?",
+    )
+
+
+def _compact_html(raw: str) -> str:
+    """Remove extra indentation so HTML renders cleanly."""
+    return " ".join(line.strip() for line in raw.splitlines() if line.strip())
+
+
 def render(df: Optional[pd.DataFrame] = None) -> None:
-    """Render the Chronic Loop & Waste Estimator page."""
+    """Route 01 Find between Executive story view (default) and full Analyst view."""
+    if get_view_mode() != "Analyst":
+        is_demo = bool(st.session_state.get("use_demo_dataset", False))
+        if df is None or df.empty:
+            render_story_header("01 / 05 · FIND", "Is this problem getting better?")
+            render_simple_empty_state(
+                "Load cleaned_data.csv or enable Demo Mode in Settings to inspect this view."
+            )
+            render_investigation_transition("chronic_loop")
+            return
+        _render_executive_find(df, is_demo=is_demo)
+        return
+
+    _render_analyst_find(df)
+
+
+def _render_analyst_find(df: Optional[pd.DataFrame] = None) -> None:
+    """Render the full Analyst Chronic Loop & Waste Estimator page."""
     spec = PAGE_MAP["chronic_loop"]
     is_demo = bool(st.session_state.get("use_demo_dataset", False))
     has_df = df is not None and not df.empty
@@ -402,6 +1140,7 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
             "Load cleaned_data.csv in data/processed/ or enable Demo Mode to inspect this view.",
             min_height_px=220,
         )
+        render_investigation_transition("chronic_loop")
         return
 
     # Initialize simulator state before reading so KPI cards stay in sync with controls below.
@@ -585,6 +1324,9 @@ def render(df: Optional[pd.DataFrame] = None) -> None:
                     "Incomplete boundary months are excluded so partial months do not look like false drops.",
                 ],
             )
+
+    # Guided transition after primary findings (before optional simulator & full table)
+    render_investigation_transition("chronic_loop")
 
     st.markdown("<div style='height: 0.9rem;'></div>", unsafe_allow_html=True)
 

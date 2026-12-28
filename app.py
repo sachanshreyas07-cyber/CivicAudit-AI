@@ -8,10 +8,18 @@ import streamlit as st
 
 import config
 from components.layout import (
+    apply_investigation_filters_for_page,
+    end_investigation,
+    get_investigation_context,
+    is_investigation_active,
     load_css,
+    navigate_investigation,
+    render_brand,
+    render_dataset_badge,
     render_footer,
-    render_header,
+    render_investigation_banner,
     render_top_nav,
+    render_view_mode_selector,
 )
 from components.placeholders import render_error_state
 from src.preprocessing import get_processed_file_signature, load_processed_grievances
@@ -122,34 +130,74 @@ def main() -> None:
 
     active_page = _resolve_active_page()
 
-    render_header()
+    # Keep viewing mode persistent across every navigation route (default: Executive).
+    if "view_mode" not in st.session_state:
+        st.session_state["view_mode"] = "Executive"
+
+    # Compact persistent header: Brand on left; Dataset pill, Viewing Mode, Settings on right.
+    with st.container(key="ca_header_bar"):
+        brand_col, badge_col, mode_col, settings_col = st.columns(
+            [4.0, 1.55, 1.85, 1.05],
+            gap="small",
+            vertical_alignment="center",
+        )
+        with brand_col:
+            render_brand()
+        with badge_col:
+            badge_slot = st.empty()
+        with mode_col:
+            render_view_mode_selector()
+        with settings_col:
+            with st.container(key="ca_settings_btn"):
+                with st.popover("Settings", help="Dataset and display preferences", width="stretch"):
+                    use_demo = st.toggle(
+                        "Demo Mode (Synthetic)",
+                        value=False,
+                        key="use_demo_dataset",
+                        help="Preview with synthetic sample rows instead of historical records.",
+                    )
+                    dataset_info_slot = st.empty()
+
+    # Slim underline top navigation bar (secondary GIS Map sits under More).
     selected_page = render_top_nav(config.PAGES, active_page)
 
     if selected_page != active_page:
-        st.session_state["active_page"] = selected_page
-        st.query_params["page"] = selected_page
-        st.rerun()
-
-    # Subtle inline data-source bar (real processed data by default; demo only when toggled)
-    status_col, toggle_col = st.columns([5.0, 1.5], gap="small")
-    with toggle_col:
-        use_demo = st.toggle("Demo Mode (Synthetic)", value=False, key="use_demo_dataset")
+        navigate_investigation(selected_page)
 
     df, source_mode, load_error = load_dataset(use_demo=use_demo)
 
-    with status_col:
+    # End any active investigation when switching datasets so stale filters never persist.
+    if is_investigation_active():
+        active_ctx = get_investigation_context()
+        if active_ctx.get("dataset_mode") and active_ctx.get("dataset_mode") != source_mode:
+            end_investigation()
+
+    # Pre-fill the active page's transferred filters once upon arriving in investigation mode,
+    # before its widgets render (prevents Streamlit widget-modification errors and preserves user edits).
+    if is_investigation_active() and df is not None:
+        if st.session_state.get("_investigation_synced_page") != active_page:
+            apply_investigation_filters_for_page(active_page, get_investigation_context(), df=df)
+            st.session_state["_investigation_synced_page"] = active_page
+
+    # Compact horizontal banner immediately below primary navigation during active investigation.
+    render_investigation_banner(active_page)
+
+    # Fill header dataset badge and Settings popover info with the active data state.
+    with badge_slot:
+        render_dataset_badge(source_mode)
+
+    with dataset_info_slot:
         if source_mode == "real" and df is not None:
             st.caption(
-                f"Data Source: **Real Historical Data** · `{config.PROCESSED_GRIEVANCES_PATH.name}` · "
+                f"**Historical Records** · `{config.PROCESSED_GRIEVANCES_PATH.name}` · "
                 f"{len(df):,} rows × {df.shape[1]} columns"
             )
         elif source_mode == "demo" and df is not None:
             st.caption(
-                f"Data Source: **Synthetic Demo Mode** (NOT real historical data) · "
-                f"{len(df):,} sample rows"
+                f"**Synthetic Demo** (not real data) · {len(df):,} sample rows"
             )
         else:
-            st.caption("Data Source: **Unavailable** (real dataset failed to load)")
+            st.caption("**Dataset Unavailable** — real dataset failed to load.")
 
     if source_mode == "error" or df is None:
         render_error_state(
