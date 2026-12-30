@@ -14,12 +14,15 @@ PROCESSED_DATA_DIR: Path = DATA_DIR / "processed"
 GEOJSON_DIR: Path = DATA_DIR / "geojson"
 REFERENCE_DATA_DIR: Path = DATA_DIR / "reference"
 ASSETS_DIR: Path = BASE_DIR / "assets"
+MODELS_DIR: Path = BASE_DIR / "models"
 
 # Default dataset file paths (project-relative via pathlib)
 RAW_GRIEVANCES_PATH: Path = RAW_DATA_DIR / "bbmp_grievances.csv"
 PROCESSED_GRIEVANCES_PATH: Path = PROCESSED_DATA_DIR / "cleaned_data.csv"
 WARD_GEOJSON_PATH: Path = GEOJSON_DIR / "bbmp_wards.geojson"
 COST_REFERENCE_PATH: Path = REFERENCE_DATA_DIR / "resolution_cost_benchmarks.csv"
+HOTSPOT_MODEL_PATH: Path = MODELS_DIR / "hotspot_ridge_pipeline.joblib"
+HOTSPOT_METADATA_PATH: Path = MODELS_DIR / "hotspot_ridge_metadata.json"
 
 # Application metadata
 APP_TITLE: str = "CivicAudit AI"
@@ -288,12 +291,12 @@ PAGES: List[PageSpec] = [
     ),
     PageSpec(
         key="hotspot_risk",
-        label="Assess",
-        title="Civic Complaint Pressure Assessment",
-        subtitle="Assess relative historical and recent complaint volume across ward labels.",
+        label="Predict",
+        title="Hotspot Forecast & Complaint Pressure",
+        subtitle="Simulate next-week all-category ward complaints and inspect historical complaint pressure.",
         icon_key="hotspot",
         module_num="04",
-        tooltip="Assess complaint pressure",
+        tooltip="Predict emerging hotspots",
     ),
     PageSpec(
         key="resource_optimizer",

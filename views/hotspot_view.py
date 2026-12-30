@@ -1,9 +1,15 @@
-"""Module 04: Historical Complaint Pressure view (presentation & investigation handling).
+"""Module 04: Hotspot Forecast & Historical Complaint Pressure view.
 
-NOTE: This page displays relative historical complaint pressure scores from
-src/hotspot_predictor.py. It does NOT perform ML forecasting or measure neglect.
+Primary view: All-category next-week complaint forecast simulation powered by the
+exported Ridge(alpha=10) pipeline in `models/`. Never retrains or executes notebooks.
+Preserved secondary analysis: Relative historical complaint pressure scores from
+`compute_ward_neglect_scores()` in `src/hotspot_predictor.py`.
 """
 
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -42,7 +48,680 @@ from components.placeholders import (
     render_simple_empty_state,
 )
 from config import PAGE_MAP, THEME
-from src.hotspot_predictor import compute_ward_neglect_scores
+from src.hotspot_predictor import (
+    build_limitation_flags,
+    classify_hotspot_row,
+    compute_safe_pct_growth,
+    compute_ward_neglect_scores,
+    load_hotspot_forecast_artifacts,
+    prepare_next_week_features,
+)
+
+
+def _reset_forecast_filters() -> None:
+    """Reset ML forecast Zone+Ward selectors to defaults."""
+    st.session_state["hs_fc_zone"] = "All Zones"
+    st.session_state["hs_fc_ward"] = "All Wards"
+
+
+def _file_mtime_ns(path: Path) -> int:
+    """Return file mtime_ns for cache invalidation, or 0 if missing."""
+    try:
+        return int(path.stat().st_mtime_ns) if path.exists() else 0
+    except OSError:
+        return 0
+
+
+def _dataset_cache_signature(df: pd.DataFrame) -> Tuple[Any, ...]:
+    """Build a lightweight cache key that invalidates when data contents or file change."""
+    n_rows = int(len(df))
+    min_dt = ""
+    max_dt = ""
+    n_zones = 0
+    n_wards = 0
+    n_zone_ward_pairs = 0
+    file_sig: Tuple[int, int] = (0, 0)
+
+    if n_rows > 0:
+        if config.COL_CREATED_AT in df.columns:
+            valid = pd.to_datetime(df[config.COL_CREATED_AT], errors="coerce").dropna()
+            if not valid.empty:
+                min_dt = str(valid.min())
+                max_dt = str(valid.max())
+        if config.COL_ZONE in df.columns:
+            n_zones = int(df[config.COL_ZONE].nunique(dropna=True))
+        if config.COL_WARD in df.columns:
+            n_wards = int(df[config.COL_WARD].nunique(dropna=True))
+        if config.COL_ZONE in df.columns and config.COL_WARD in df.columns:
+            # Lightweight content hash of first/last sample + counts avoids hashing 1.3M rows fully.
+            sample_idx = [0, n_rows // 2, n_rows - 1]
+            sample_vals = tuple(
+                (str(df.iloc[i][config.COL_ZONE]), str(df.iloc[i][config.COL_WARD]))
+                for i in sample_idx
+            )
+            n_zone_ward_pairs = hash(sample_vals)
+
+    try:
+        if config.PROCESSED_GRIEVANCES_PATH.exists():
+            stat = config.PROCESSED_GRIEVANCES_PATH.stat()
+            file_sig = (int(stat.st_mtime_ns), int(stat.st_size))
+    except OSError:
+        file_sig = (0, 0)
+
+    return (n_rows, min_dt, max_dt, n_zones, n_wards, n_zone_ward_pairs, file_sig)
+
+
+@st.cache_resource(show_spinner=False)
+def _cached_load_forecast_artifacts(
+    model_path_str: str,
+    model_mtime_ns: int,
+    meta_path_str: str,
+    meta_mtime_ns: int,
+) -> Tuple[Any, Dict[str, Any]]:
+    """Load saved joblib pipeline and metadata once per artifact version."""
+    _ = (model_mtime_ns, meta_mtime_ns)
+    return load_hotspot_forecast_artifacts(Path(model_path_str), Path(meta_path_str))
+
+
+@st.cache_data(show_spinner="Running cached next-week hotspot forecast simulation...")
+def _cached_run_hotspot_forecast(
+    data_sig: Tuple[Any, ...],
+    _df: pd.DataFrame,
+    model_path_str: str,
+    model_mtime_ns: int,
+    meta_path_str: str,
+    meta_mtime_ns: int,
+) -> Dict[str, Any]:
+    """Run prior-only forecast simulation using the resource-cached Ridge pipeline."""
+    _ = data_sig
+    pipeline, metadata = _cached_load_forecast_artifacts(
+        model_path_str, model_mtime_ns, meta_path_str, meta_mtime_ns
+    )
+    feature_cols: List[str] = list(metadata["feature_columns"])
+    thresholds: Dict[str, float] = dict(metadata["classification_thresholds"])
+    low_vol_thresh = float(thresholds["low_volume_threshold"])
+
+    features_df, status_df, info = prepare_next_week_features(_df, metadata)
+    if status_df.empty:
+        return {
+            "error": None,
+            "predictions_df": pd.DataFrame(),
+            "summary": {**info, "category_counts": {}, "raw_negative_clipped": 0, "all_category_only": True},
+            "metadata": metadata,
+        }
+
+    neg_clipped = 0
+    if not features_df.empty:
+        X_fc = features_df[feature_cols].copy()
+        raw_preds = np.asarray(pipeline.predict(X_fc), dtype=float)
+        neg_clipped = int((raw_preds < 0.0).sum())
+        clipped_preds = np.clip(raw_preds, 0.0, None)
+
+        pred_df = features_df[["location_id", "rolling_mean_4"]].copy()
+        pred_df["predicted_complaints"] = np.round(clipped_preds, 2)
+        pred_df["abs_change"] = np.round(pred_df["predicted_complaints"] - pred_df["rolling_mean_4"], 2)
+
+        pct_vals: List[Optional[float]] = []
+        zero_flags: List[bool] = []
+        for _, r in pred_df.iterrows():
+            pv, zf = compute_safe_pct_growth(float(r["predicted_complaints"]), float(r["rolling_mean_4"]))
+            pct_vals.append(pv)
+            zero_flags.append(zf)
+        pred_df["pct_growth"] = pct_vals
+        pred_df["from_zero_baseline"] = zero_flags
+
+        out_df = status_df.merge(
+            pred_df[["location_id", "predicted_complaints", "abs_change", "pct_growth", "from_zero_baseline"]],
+            on="location_id",
+            how="left",
+        )
+    else:
+        out_df = status_df.copy()
+        out_df["predicted_complaints"] = np.nan
+        out_df["abs_change"] = np.nan
+        out_df["pct_growth"] = np.nan
+        out_df["from_zero_baseline"] = False
+
+    out_df["from_zero_baseline"] = out_df["from_zero_baseline"].fillna(False).astype(bool)
+    out_df["category"] = [classify_hotspot_row(r.to_dict(), thresholds) for _, r in out_df.iterrows()]
+    out_df["is_low_volume"] = out_df["eligible"] & (out_df["rolling_mean_4"] < low_vol_thresh)
+    out_df["is_short_history"] = out_df["total_history_weeks"] < 26
+    out_df["limitation_flags"] = [build_limitation_flags(r.to_dict(), low_vol_thresh) for _, r in out_df.iterrows()]
+
+    ordered_cols = [
+        config.COL_ZONE,
+        config.COL_WARD,
+        "location_id",
+        "forecast_week",
+        "eligible",
+        "prior_8wk_available",
+        "total_history_weeks",
+        "rolling_mean_4",
+        "rolling_mean_8",
+        "lag_1",
+        "predicted_complaints",
+        "abs_change",
+        "pct_growth",
+        "from_zero_baseline",
+        "category",
+        "is_low_volume",
+        "is_new_zone",
+        "is_new_location",
+        "is_short_history",
+        "limitation_flags",
+    ]
+    out_df = out_df[ordered_cols].sort_values(
+        by=["eligible", "predicted_complaints", config.COL_ZONE, config.COL_WARD],
+        ascending=[False, False, True, True],
+        na_position="last",
+    ).reset_index(drop=True)
+
+    summary = {
+        **info,
+        "model_name": metadata["model_name"],
+        "all_category_only": True,
+        "raw_negative_clipped": neg_clipped,
+        "category_counts": out_df["category"].value_counts().to_dict(),
+        "total_predicted_complaints": round(float(out_df["predicted_complaints"].sum()), 2),
+        "total_prior_4wk_avg": round(float(out_df.loc[out_df["eligible"], "rolling_mean_4"].sum()), 2),
+    }
+    return {"error": None, "predictions_df": out_df, "summary": summary, "metadata": metadata}
+
+
+def _get_hotspot_forecast_result(df: pd.DataFrame) -> Dict[str, Any]:
+    """Safely load cached forecast artifacts and run cached all-category forecast."""
+    m_path = config.HOTSPOT_MODEL_PATH
+    meta_path = config.HOTSPOT_METADATA_PATH
+    m_mtime = _file_mtime_ns(m_path)
+    meta_mtime = _file_mtime_ns(meta_path)
+
+    if m_mtime == 0 or meta_mtime == 0:
+        missing = []
+        if m_mtime == 0:
+            missing.append(str(m_path.name))
+        if meta_mtime == 0:
+            missing.append(str(meta_path.name))
+        return {
+            "error": (
+                f"Forecast artifact(s) missing in models/: {', '.join(missing)}. "
+                "Historical complaint pressure analysis remains available."
+            ),
+            "predictions_df": pd.DataFrame(),
+            "summary": {},
+            "metadata": {},
+        }
+
+    try:
+        return _cached_run_hotspot_forecast(
+            data_sig=_dataset_cache_signature(df),
+            _df=df,
+            model_path_str=str(m_path),
+            model_mtime_ns=m_mtime,
+            meta_path_str=str(meta_path),
+            meta_mtime_ns=meta_mtime,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return {
+            "error": f"Could not run hotspot forecast simulation: {exc}",
+            "predictions_df": pd.DataFrame(),
+            "summary": {},
+            "metadata": {},
+        }
+
+
+def _format_growth_value(pct_val: Any, from_zero: bool) -> str:
+    """Format percentage growth cleanly, handling zero baselines honestly."""
+    if from_zero:
+        return "From 0 base"
+    if pct_val is None or pd.isna(pct_val):
+        return "—"
+    return f"{float(pct_val):+.1f}%"
+
+
+def _format_forecast_table(sub_df: pd.DataFrame) -> pd.DataFrame:
+    """Format forecast rows into a clean beginner-friendly display table."""
+    if sub_df is None or sub_df.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame(
+        {
+            "Zone": sub_df[config.COL_ZONE].astype(str),
+            "Ward": sub_df[config.COL_WARD].astype(str),
+            "Prev 4-Wk Avg": sub_df["rolling_mean_4"].round(2),
+            "Predicted": sub_df["predicted_complaints"].round(2),
+            "Abs Change": sub_df["abs_change"].round(2),
+            "Growth": [
+                _format_growth_value(r["pct_growth"], bool(r["from_zero_baseline"]))
+                for _, r in sub_df.iterrows()
+            ],
+            "Category": sub_df["category"].astype(str),
+            "Flags": sub_df["limitation_flags"].astype(str),
+        }
+    )
+    return out.reset_index(drop=True)
+
+
+def _render_model_performance_expander(metadata: Dict[str, Any]) -> None:
+    """Render collapsed saved held-out test metrics and baseline comparison table."""
+    with st.expander("Model performance & test metrics", expanded=False):
+        if not metadata or "test_metrics" not in metadata:
+            render_simple_empty_state("Saved model metadata is unavailable.")
+            return
+
+        tm = metadata["test_metrics"]
+        th = metadata.get("classification_thresholds", {})
+        st.markdown(
+            f"- **Model:** `{metadata.get('model_name', 'Ridge (alpha=10)')}` "
+            "(all-category weekly complaint forecast; never retrained on request)\n"
+            f"- **Training window:** `{metadata.get('training_start_week', '—')}` to `{metadata.get('training_cutoff', '—')}` "
+            f"(`{int(metadata.get('training_rows', 0)):,}` eligible rows)\n"
+            f"- **Held-out test window:** `{tm.get('test_window', '—')}` "
+            f"(`{tm.get('test_weeks', '—')}` weeks, `{int(tm.get('test_rows', 0)):,}` rows)"
+        )
+
+        bl = tm.get("baselines", {})
+        perf_rows = [
+            {
+                "Method": f"{metadata.get('model_name', 'Ridge (alpha=10)')} (Selected)",
+                "Test MAE": tm.get("test_mae"),
+                "Test RMSE": tm.get("test_rmse"),
+                "Test R²": tm.get("test_r2"),
+                "Top-10 Overlap (%)": tm.get("test_top10_overlap_pct"),
+            },
+            {
+                "Method": "Baseline: Prev Week (lag_1)",
+                "Test MAE": bl.get("prev_week_lag_1", {}).get("mae"),
+                "Test RMSE": bl.get("prev_week_lag_1", {}).get("rmse"),
+                "Test R²": bl.get("prev_week_lag_1", {}).get("r2"),
+                "Top-10 Overlap (%)": bl.get("prev_week_lag_1", {}).get("top10_overlap_pct"),
+            },
+            {
+                "Method": "Baseline: 4-Wk Avg (rolling_mean_4)",
+                "Test MAE": bl.get("rolling_mean_4", {}).get("mae"),
+                "Test RMSE": bl.get("rolling_mean_4", {}).get("rmse"),
+                "Test R²": bl.get("rolling_mean_4", {}).get("r2"),
+                "Top-10 Overlap (%)": bl.get("rolling_mean_4", {}).get("top10_overlap_pct"),
+            },
+            {
+                "Method": "Baseline: 8-Wk Avg (rolling_mean_8)",
+                "Test MAE": bl.get("rolling_mean_8", {}).get("mae"),
+                "Test RMSE": bl.get("rolling_mean_8", {}).get("rmse"),
+                "Test R²": bl.get("rolling_mean_8", {}).get("r2"),
+                "Top-10 Overlap (%)": bl.get("rolling_mean_8", {}).get("top10_overlap_pct"),
+            },
+        ]
+        render_data_table(pd.DataFrame(perf_rows), empty_title="No saved metrics")
+
+        if th:
+            st.caption(
+                f"Thresholds (from pre-test historical distributions): "
+                f"Emerging Hotspot requires ≥ +{int(th.get('abs_increase_threshold', 6))} complaints/wk "
+                f"AND ≥ +{int(th.get('pct_growth_threshold', 50))}% growth; "
+                f"Persistent High Demand ≥ {int(th.get('high_demand_threshold', 36))}/wk; "
+                f"Small-volume Increase applies only when prev 4-wk avg < {int(th.get('low_volume_threshold', 5))}/wk."
+            )
+        st.caption(
+            "Limitations: Outputs are historical next-week forecast simulations (not live predictions or "
+            "calibrated risk probabilities). Brand-new wards and quiet weeks (≤ 9 complaints) can show "
+            "slight over-prediction compared to 4-week averages."
+        )
+
+
+def _render_selected_forecast_card(
+    pred_df: pd.DataFrame,
+    selected_zone: str,
+    selected_ward: str,
+    source_label: str,
+) -> Optional[Dict[str, Any]]:
+    """Display forecast details for a specific exact Zone+Ward selection or investigation."""
+    if pred_df.empty or selected_zone == "All Zones" or selected_ward == "All Wards":
+        return None
+
+    loc_key = f"{selected_zone.strip().lower()} | {selected_ward.strip().lower()}"
+    match = pred_df[pred_df["location_id"] == loc_key]
+    st.html(f'<div class="ca-section-label">SELECTED LOCATION FORECAST · {source_label.upper()}</div>')
+    with st.container(border=True):
+        if match.empty:
+            render_simple_empty_state(
+                f"No forecast record found for '{selected_ward}' in '{selected_zone}' zone. "
+                "The ward may have no complete pre-cutoff history or may be excluded (e.g., unknown / non-ward)."
+            )
+            return None
+
+        row = match.iloc[0]
+        if not bool(row["eligible"]):
+            st.markdown(f"**{row[config.COL_WARD].title()}** (`{row[config.COL_ZONE]}` zone) — **Insufficient History**")
+            st.caption(
+                f"Only **{int(row['prior_8wk_available'])}/8** contiguous prior weeks are available before "
+                f"`{row['forecast_week']}`, so no ML prediction is generated. Flags: {row['limitation_flags']}."
+            )
+            return row.to_dict()
+
+        growth_txt = _format_growth_value(row["pct_growth"], bool(row["from_zero_baseline"]))
+        c1, c2, c3, c4 = st.columns(4, gap="small")
+        c1.metric("Prev 4-Wk Avg", f"{float(row['rolling_mean_4']):.2f}")
+        c2.metric("Predicted Next Wk", f"{float(row['predicted_complaints']):.2f}")
+        c3.metric("Abs Change / Growth", f"{float(row['abs_change']):+.2f} ({growth_txt})")
+        c4.metric("Category", str(row["category"]))
+        st.caption(
+            f"**{row[config.COL_WARD].title()}** (`{row[config.COL_ZONE]}` zone) · "
+            f"Simulated week: `{row['forecast_week']}` · Flags: {row['limitation_flags']}."
+        )
+        return row.to_dict()
+
+
+def _build_forecast_recommended_action(
+    selected_row: Optional[Dict[str, Any]],
+    summary: Dict[str, Any],
+    is_demo: bool,
+    has_error: bool,
+) -> Dict[str, str]:
+    """Return a concise, honest recommended action without implying automatic deployment."""
+    if is_demo:
+        return {
+            "label": "DEMO MODE NOTE",
+            "action": "Turn off Demo Mode in Settings to inspect real historical next-week forecast simulations.",
+            "evidence": "Synthetic demo records are never passed into the trained Ridge model.",
+            "severity": "neutral",
+        }
+    if has_error:
+        return {
+            "label": "MODEL UNAVAILABLE",
+            "action": "Use the historical complaint pressure section below until saved model artifacts are restored.",
+            "evidence": "No automatic retraining or fallback predictions are generated.",
+            "severity": "caution",
+        }
+
+    if selected_row is not None:
+        cat = str(selected_row.get("category", ""))
+        w_label = f"{str(selected_row[config.COL_WARD]).title()} ({selected_row[config.COL_ZONE]})"
+        if cat == "Emerging Hotspot":
+            return {
+                "label": "RECOMMENDED REVIEW",
+                "action": f"Prioritize {w_label} for manual verification before considering any field action in Act.",
+                "evidence": (
+                    f"Predicted {float(selected_row['predicted_complaints']):.1f} vs "
+                    f"prev 4-wk avg {float(selected_row['rolling_mean_4']):.1f} "
+                    f"({float(selected_row['abs_change']):+.1f}). Simulation only — verify recent records first."
+                ),
+                "severity": "caution",
+            }
+        if cat == "Insufficient History":
+            return {
+                "label": "LIMITED HISTORY",
+                "action": f"Review historical complaint records for {w_label} manually in Act or the pressure section.",
+                "evidence": f"Only {int(selected_row.get('prior_8wk_available', 0))}/8 prior weeks available.",
+                "severity": "neutral",
+            }
+        return {
+            "label": "RECOMMENDED REVIEW",
+            "action": f"Monitor {w_label} alongside competing wards in Act using live backlog and pending age.",
+            "evidence": (
+                f"Category: {cat} · Predicted {float(selected_row['predicted_complaints']):.1f} vs "
+                f"prev 4-wk avg {float(selected_row['rolling_mean_4']):.1f}. Not an automatic deployment trigger."
+            ),
+            "severity": "info",
+        }
+
+    em_cnt = int(summary.get("category_counts", {}).get("Emerging Hotspot", 0))
+    hd_cnt = int(summary.get("category_counts", {}).get("Persistent High Demand", 0))
+    if em_cnt > 0:
+        return {
+            "label": "RECOMMENDED REVIEW",
+            "action": (
+                f"Review the {em_cnt:,} Emerging Hotspot and {hd_cnt:,} Persistent High-Demand ward(s), "
+                "then compare them against unresolved backlog in Act before planning visits."
+            ),
+            "evidence": "Historical simulation only — confirm field needs with pending complaint age and staff review.",
+            "severity": "caution",
+        }
+    return {
+        "label": "RECOMMENDED REVIEW",
+        "action": (
+            f"Review the {hd_cnt:,} Persistent High-Demand ward(s) alongside current pending backlog in Act."
+        ),
+        "evidence": "No eligible wards met both Emerging Hotspot criteria for this simulated week.",
+        "severity": "info",
+    }
+
+
+def _render_forecast_workspace(
+    df: Optional[pd.DataFrame],
+    is_demo: bool,
+    executive_mode: bool = True,
+) -> Dict[str, Any]:
+    """Render the primary all-category ML next-week forecast workspace."""
+    is_live = df is not None and not df.empty
+
+    if not is_live:
+        if executive_mode:
+            render_story_header(
+                "04 / 05 · PREDICT",
+                "Which wards may see higher complaint demand next week?",
+                "Load cleaned_data.csv or enable Demo Mode in Settings to view hotspot analysis.",
+            )
+        st.caption("Historical next-week forecast simulation only — not live predictions or calibrated risk probabilities.")
+        render_simple_empty_state("No grievance dataset is loaded.")
+        return {"has_forecast": False, "error": None, "metadata": {}, "summary": {}}
+
+    # Run cached forecast only on real data (Demo Mode uses tiny synthetic sample).
+    fc_res = (
+        {"error": None, "predictions_df": pd.DataFrame(), "summary": {}, "metadata": {}}
+        if is_demo
+        else _get_hotspot_forecast_result(df)
+    )
+    fc_error = fc_res.get("error")
+    pred_df: pd.DataFrame = fc_res.get("predictions_df", pd.DataFrame())
+    summary: Dict[str, Any] = fc_res.get("summary", {})
+    metadata: Dict[str, Any] = fc_res.get("metadata", {})
+    has_forecast = (not is_demo) and (fc_error is None) and (not pred_df.empty)
+
+    # Build exact Zone + Ward filter options from forecast table (or dataset fallback).
+    if has_forecast:
+        fc_zones = ["All Zones"] + sorted(pred_df[config.COL_ZONE].dropna().astype(str).unique().tolist())
+    elif config.COL_ZONE in df.columns:
+        fc_zones = ["All Zones"] + sorted(df[config.COL_ZONE].dropna().astype(str).unique().tolist())
+    else:
+        fc_zones = ["All Zones"]
+
+    if st.session_state.get("hs_fc_zone") not in fc_zones:
+        st.session_state["hs_fc_zone"] = "All Zones"
+    chosen_zone_preview = st.session_state.get("hs_fc_zone", "All Zones")
+
+    if has_forecast:
+        ward_source = pred_df if chosen_zone_preview == "All Zones" else pred_df[pred_df[config.COL_ZONE] == chosen_zone_preview]
+        fc_wards = ["All Wards"] + sorted(ward_source[config.COL_WARD].dropna().astype(str).unique().tolist())
+    elif config.COL_WARD in df.columns:
+        fc_wards = ["All Wards"] + sorted(df[config.COL_WARD].dropna().astype(str).unique().tolist())
+    else:
+        fc_wards = ["All Wards"]
+
+    if st.session_state.get("hs_fc_ward") not in fc_wards:
+        st.session_state["hs_fc_ward"] = "All Wards"
+
+    # Header + compact filter controls
+    if executive_mode:
+        if is_demo:
+            headline = "ML forecast simulation is disabled in Demo Mode."
+        elif fc_error:
+            headline = "Saved forecast model artifacts are unavailable."
+        else:
+            em_cnt = int(summary.get("category_counts", {}).get("Emerging Hotspot", 0))
+            hd_cnt = int(summary.get("category_counts", {}).get("Persistent High Demand", 0))
+            headline = (
+                f"{em_cnt:,} emerging hotspot(s) and {hd_cnt:,} persistent high-demand ward(s) "
+                f"simulated for week {summary.get('forecast_week', '—')}."
+            )
+        render_story_header(
+            "04 / 05 · PREDICT",
+            "Which wards may see higher complaint demand next week?",
+            headline,
+        )
+
+    meta_left, meta_right = st.columns([5.0, 1.3], gap="small", vertical_alignment="center")
+    with meta_right:
+        with st.popover("Forecast Filters", help="Filter ML forecast by exact Zone and Ward (All Categories only)", width="stretch"):
+            sel_zone = st.selectbox("Zone (Forecast)", fc_zones, key="hs_fc_zone")
+            if has_forecast:
+                ward_opts = ["All Wards"] + sorted(
+                    (pred_df if sel_zone == "All Zones" else pred_df[pred_df[config.COL_ZONE] == sel_zone])[config.COL_WARD]
+                    .dropna().astype(str).unique().tolist()
+                )
+                if st.session_state.get("hs_fc_ward") not in ward_opts:
+                    st.session_state["hs_fc_ward"] = "All Wards"
+            else:
+                ward_opts = fc_wards
+            sel_ward = st.selectbox("Ward (Forecast)", ward_opts, key="hs_fc_ward")
+            st.caption("ML forecasts always use **All Categories** combined.")
+            st.button("Reset Forecast", key="hs_fc_reset", on_click=_reset_forecast_filters, width="stretch")
+
+    with meta_left:
+        if has_forecast:
+            st.html(
+                f'<div class="ca-find-period">'
+                f'Simulated week: {summary.get("forecast_week", "—")} · '
+                f'Prior history: {summary.get("prior_window_start", "—")} to {summary.get("prior_window_end", "—")} · '
+                f'All Categories Only · {summary.get("model_name", "Ridge (alpha=10)")}</div>'
+            )
+        else:
+            st.html('<div class="ca-find-period">All-Category ML Forecast · Historical Simulation</div>')
+
+    st.caption(
+        "Historical next-week forecast simulation only — not live predictions or calibrated risk probabilities. "
+        "Category filters inside historical pressure analysis do not apply to ML forecasts."
+    )
+
+    # Graceful Demo Mode / missing artifact states
+    if is_demo:
+        st.info(
+            "Demo Mode contains 60 synthetic rows across 4 demo wards. "
+            "ML forecast simulation is disabled in Demo Mode so synthetic data is never passed to the trained Ridge model."
+        )
+        render_minimal_kpi_row(
+            [
+                {"label": "Eligible Locations", "value": "—", "caption": "Disabled in Demo Mode", "severity": "neutral"},
+                {"label": "Emerging Hotspots", "value": "—", "caption": "Disabled in Demo Mode", "severity": "neutral"},
+                {"label": "Persistent High Demand", "value": "—", "caption": "Disabled in Demo Mode", "severity": "neutral"},
+            ]
+        )
+        rec = _build_forecast_recommended_action(None, {}, is_demo=True, has_error=False)
+        render_recommended_action(rec["action"], evidence=rec["evidence"], label=rec["label"], severity=rec["severity"])
+        return {"has_forecast": False, "error": None, "metadata": {}, "summary": {}}
+
+    if fc_error:
+        st.warning(fc_error)
+        render_minimal_kpi_row(
+            [
+                {"label": "Eligible Locations", "value": "—", "caption": "Model unavailable", "severity": "neutral"},
+                {"label": "Emerging Hotspots", "value": "—", "caption": "Model unavailable", "severity": "neutral"},
+                {"label": "Persistent High Demand", "value": "—", "caption": "Model unavailable", "severity": "neutral"},
+            ]
+        )
+        rec = _build_forecast_recommended_action(None, {}, is_demo=False, has_error=True)
+        render_recommended_action(rec["action"], evidence=rec["evidence"], label=rec["label"], severity=rec["severity"])
+        return {"has_forecast": False, "error": fc_error, "metadata": metadata, "summary": summary}
+
+    # Apply optional Zone/Ward table filter (never alters predictions or thresholds!)
+    filtered_fc = pred_df.copy()
+    if sel_zone != "All Zones":
+        filtered_fc = filtered_fc[filtered_fc[config.COL_ZONE] == sel_zone]
+    if sel_ward != "All Wards":
+        filtered_fc = filtered_fc[filtered_fc[config.COL_WARD] == sel_ward]
+
+    cat_counts = summary.get("category_counts", {})
+    elig_cnt = int(summary.get("eligible_locations", 0))
+    total_cnt = int(summary.get("total_locations", 0))
+    insuff_cnt = int(summary.get("insufficient_history_locations", 0))
+    em_cnt = int(cat_counts.get("Emerging Hotspot", 0))
+    hd_cnt = int(cat_counts.get("Persistent High Demand", 0))
+    new_loc_cnt = int(pred_df["is_new_location"].sum())
+    new_zone_cnt = int(pred_df["is_new_zone"].sum())
+    low_vol_cnt = int(pred_df["is_low_volume"].sum())
+
+    # 3 Primary KPIs (citywide eligible simulation counts)
+    render_minimal_kpi_row(
+        [
+            {
+                "label": "Eligible Locations",
+                "value": f"{elig_cnt:,}",
+                "caption": f"of {total_cnt:,} Zone+Ward pairs ({insuff_cnt:,} insufficient history)",
+                "severity": "info",
+            },
+            {
+                "label": "Emerging Hotspots",
+                "value": f"{em_cnt:,}",
+                "caption": "Cleared both abs & % growth thresholds",
+                "severity": "critical" if em_cnt > 0 else "low",
+            },
+            {
+                "label": "Persistent High Demand",
+                "value": f"{hd_cnt:,}",
+                "caption": "Busy before & predicted to stay busy",
+                "severity": "moderate" if hd_cnt > 0 else "low",
+            },
+        ]
+    )
+    st.caption(
+        f"Data notes: {insuff_cnt:,} insufficient history (< 8 prior wks) · "
+        f"{low_vol_cnt:,} low-volume eligible wards · {new_loc_cnt:,} new locations (unseen in Train+Val) · "
+        f"{new_zone_cnt:,} in new GBA zones."
+    )
+
+    # Determine selected / active investigation Zone+Ward card
+    selected_row = None
+    if sel_zone != "All Zones" and sel_ward != "All Wards":
+        selected_row = _render_selected_forecast_card(pred_df, sel_zone, sel_ward, "manual filter")
+    elif is_investigation_active():
+        inv_ctx = get_investigation_context()
+        inv_z = str(inv_ctx.get("zone", "")).strip()
+        inv_w = str(inv_ctx.get("ward", "")).strip()
+        if inv_z and inv_w:
+            selected_row = _render_selected_forecast_card(pred_df, inv_z, inv_w, "active investigation")
+
+    # Separate Top 10 Emerging Hotspots & Top 10 Predicted High-Demand Rankings
+    em_df = (
+        filtered_fc[filtered_fc["category"] == "Emerging Hotspot"]
+        .sort_values(["abs_change", "pct_growth"], ascending=[False, False], na_position="last")
+        .head(10)
+    )
+    hd_df = (
+        filtered_fc[filtered_fc["eligible"]]
+        .sort_values(["predicted_complaints", config.COL_ZONE, config.COL_WARD], ascending=[False, True, True])
+        .head(10)
+    )
+
+    st.html('<div class="ca-section-label">TOP 10 EMERGING HOTSPOTS (ALL CATEGORIES · SIMULATION)</div>')
+    with st.container(border=True):
+        if em_df.empty:
+            render_simple_empty_state(
+                "No locations in the active filter met both the absolute increase and percentage growth thresholds for Emerging Hotspot."
+            )
+        else:
+            actual_em_in_filter = int((filtered_fc["category"] == "Emerging Hotspot").sum())
+            if actual_em_in_filter < 10:
+                st.caption(f"Showing all {actual_em_in_filter:,} qualifying Emerging Hotspot(s) (never padded).")
+            render_data_table(_format_forecast_table(em_df), empty_title="No emerging hotspots")
+
+    st.html('<div class="ca-section-label">TOP 10 PREDICTED HIGH-DEMAND LOCATIONS (ALL CATEGORIES · SIMULATION)</div>')
+    with st.container(border=True):
+        if hd_df.empty:
+            render_simple_empty_state(
+                "No eligible locations matched the active Zone/Ward filter."
+            )
+        else:
+            render_data_table(_format_forecast_table(hd_df), empty_title="No eligible high-demand locations")
+
+    # Recommended Action (never implies automatic deployment)
+    rec = _build_forecast_recommended_action(selected_row, summary, is_demo=False, has_error=False)
+    render_recommended_action(rec["action"], evidence=rec["evidence"], label=rec["label"], severity=rec["severity"])
+
+    return {
+        "has_forecast": True,
+        "error": None,
+        "metadata": metadata,
+        "summary": summary,
+        "filtered_fc": filtered_fc,
+        "pred_df": pred_df,
+    }
 
 
 def _reset_hotspot_filters() -> None:
@@ -1276,31 +1955,57 @@ def _build_citywide_top10_ranking_chart(table_df: pd.DataFrame, lookback_days: i
 
 
 def _render_executive_hotspot(df=None) -> None:
-    """Render the minimal Executive View for 04 Predict (Historical Complaint Pressure)."""
+    """Render Executive View for 04 Predict: ML forecast primary, historical pressure collapsed."""
+    is_demo = bool(st.session_state.get("use_demo_dataset", False))
+    fc_ctx = _render_forecast_workspace(df=df, is_demo=is_demo, executive_mode=True)
+
+    # Guided navigation to Act (preserves active investigation context)
+    render_investigation_transition("hotspot_risk")
+
+    if fc_ctx.get("has_forecast"):
+        pred_df = fc_ctx["pred_df"]
+        with st.expander(f"Explore all forecast locations ({len(pred_df):,})", expanded=False):
+            full_table = pd.DataFrame(
+                {
+                    "Zone": pred_df[config.COL_ZONE].astype(str),
+                    "Ward": pred_df[config.COL_WARD].astype(str),
+                    "Eligible": pred_df["eligible"],
+                    "Prior 8 Wks": pred_df["prior_8wk_available"],
+                    "Prev 4-Wk Avg": pred_df["rolling_mean_4"].round(2),
+                    "Predicted": pred_df["predicted_complaints"].round(2),
+                    "Abs Change": pred_df["abs_change"].round(2),
+                    "Growth": [
+                        _format_growth_value(r["pct_growth"], bool(r["from_zero_baseline"]))
+                        if bool(r["eligible"])
+                        else "—"
+                        for _, r in pred_df.iterrows()
+                    ],
+                    "Category": pred_df["category"].astype(str),
+                    "Flags": pred_df["limitation_flags"].astype(str),
+                }
+            )
+            render_data_table(full_table, empty_title="No forecast records available")
+
+    _render_model_performance_expander(fc_ctx.get("metadata", {}))
+
+    # Preserve complete historical pressure analysis inside a collapsed expander
+    with st.expander("Explore historical complaint pressure analysis (separate from ML forecast)", expanded=False):
+        _render_historical_pressure_executive(df)
+
+
+def _render_historical_pressure_executive(df=None) -> None:
+    """Preserved Executive Historical Complaint Pressure analysis (uses category filters)."""
     is_demo = bool(st.session_state.get("use_demo_dataset", False))
     is_live = df is not None and not df.empty
 
     if not is_live:
-        render_story_header(
-            "04 / 05 · ASSESS",
-            "How much complaint pressure does this ward face?",
-            "Load cleaned_data.csv or enable Demo Mode in Settings to inspect historical complaint pressure.",
-        )
-        st.caption("Historical volume score only — not a forecast, neglect measure, or future risk.")
         render_simple_empty_state("No grievance dataset is loaded.")
-        render_investigation_transition("hotspot_risk")
         return
 
     required_cols = [config.COL_WARD, config.COL_CREATED_AT]
     missing_cols = [c for c in required_cols if c not in df.columns]
     if missing_cols:
-        render_story_header(
-            "04 / 05 · ASSESS",
-            "How much complaint pressure does this ward face?",
-        )
-        st.caption("Historical volume score only — not a forecast, neglect measure, or future risk.")
         render_simple_empty_state(f"Dataset is missing required column(s): {missing_cols}.")
-        render_investigation_transition("hotspot_risk")
         return
 
     wards = ["All Wards"] + sorted(df[config.COL_WARD].dropna().astype(str).unique().tolist())
@@ -1311,7 +2016,6 @@ def _render_executive_hotspot(df=None) -> None:
     else:
         categories = ["All Categories"]
 
-    # Guard session state values cleanly before rendering widgets.
     if st.session_state.get("hs_ward") not in wards:
         st.session_state["hs_ward"] = "All Wards"
     if st.session_state.get("hs_category") not in categories:
@@ -1319,14 +2023,21 @@ def _render_executive_hotspot(df=None) -> None:
     if "hs_lookback" not in st.session_state:
         st.session_state["hs_lookback"] = config.HOTSPOT_LOOKBACK_DAYS
 
-    header_slot = st.empty()
-    meta_left, meta_right = st.columns([5.0, 1.3], gap="small", vertical_alignment="center")
-    with meta_right:
-        with st.popover("Filters", help="Filter highlighted ward, category scope, or recent window", width="stretch"):
-            ward = st.selectbox("Highlight Ward", wards, key="hs_ward")
-            category = st.selectbox("Category Scope", categories, key="hs_category")
-            lookback = st.slider("Recent Window (Days)", 7, 90, key="hs_lookback")
-            st.button("Reset", key="hs_reset", on_click=_reset_hotspot_filters, width="stretch")
+    c1, c2, c3, c4 = st.columns([1.2, 1.3, 1.3, 0.6], gap="small")
+    with c1:
+        ward = st.selectbox("Highlight Ward (Historical)", wards, key="hs_ward")
+    with c2:
+        category = st.selectbox("Category Scope (Historical Only)", categories, key="hs_category")
+    with c3:
+        lookback = st.slider("Recent Window (Days)", 7, 90, key="hs_lookback")
+    with c4:
+        st.markdown("<div style='height: 1.68rem;'></div>", unsafe_allow_html=True)
+        st.button("Reset", key="hs_reset", on_click=_reset_hotspot_filters, width="stretch")
+
+    st.caption(
+        "Historical volume score only — separate from the all-category ML forecast above. "
+        "Merged ward names combine multiple zones."
+    )
 
     quality_info = _inspect_location_quality(df)
     data = _compute_live_hotspot(
@@ -1337,279 +2048,28 @@ def _render_executive_hotspot(df=None) -> None:
         quality_info=quality_info,
         is_demo=is_demo,
     )
-    kpis, headline = _build_exec_hotspot_kpis_and_headline(
+    kpis, _ = _build_exec_hotspot_kpis_and_headline(
         data=data,
         selected_category=category,
         lookback_days=int(lookback),
         is_demo=is_demo,
     )
-
-    with header_slot:
-        render_story_header(
-            "04 / 05 · ASSESS",
-            "How much complaint pressure does this ward face?",
-            headline,
-        )
-
-    if data["window_start"] is not None and data["window_end"] is not None:
-        recent_range_text = format_date_range(data["window_start"], data["window_end"])
-    else:
-        recent_range_text = "Unavailable"
-    with meta_left:
-        st.html(
-            f'<div class="ca-find-period">'
-            f'{recent_range_text} ({int(lookback)}d) · {category} · '
-            f'{data["population_size"]:,} ward labels (citywide)</div>'
-        )
-
-    # Single compact scope + historical-scoring disclosure
-    scope_prefix = ""
-    if is_investigation_active():
-        inv_ctx_scope = get_investigation_context()
-        inv_cat_scope = str(inv_ctx_scope.get("category", "")).strip()
-        if category == "All Categories" and inv_cat_scope:
-            scope_prefix = "Scope widened to All Categories for fair citywide comparison. "
-    st.caption(
-        f"{scope_prefix}Historical volume score only — not a forecast, neglect measure, or future risk. "
-        "Merged ward names combine multiple zones, so zone-specific ranks are unavailable for merged labels."
-    )
-
-    if is_demo:
-        st.info(
-            "Demo mode contains 60 synthetic rows evenly split across 4 wards (15 each). "
-            "Switch off Demo Mode to view real historical complaint pressure scores."
-        )
-
-    # Investigation & manual override disclosures
-    h_info = data.get("highlight_info")
-    if is_investigation_active():
-        inv_ctx = get_investigation_context()
-        inv_ward = str(inv_ctx.get("ward", "")).strip()
-        inv_cat = str(inv_ctx.get("category", "")).strip()
-        override_parts = []
-        if ward != "All Wards" and ward.strip().lower() != inv_ward.lower():
-            override_parts.append(f"ward = {ward.title()}")
-        if category != "All Categories" and inv_cat and category.strip().lower() != inv_cat.lower():
-            override_parts.append(f"category = {category.title()}")
-        if override_parts:
-            st.caption(
-                f"Manual override ({', '.join(override_parts)}) differs from the original investigation case above."
-            )
-
-    # Relevant data-quality warnings (hide irrelevant notes in Demo empty states)
-    notes = []
-    show_data_notes = not (is_demo and data["all_scores_zero"])
-    if show_data_notes:
-        if quality_info["dup_ward_count"] > 0 and not (
-            h_info is not None and not h_info.get("not_found") and h_info.get("is_merged")
-        ):
-            notes.append(f"{quality_info['dup_ward_count']:,} merged ward names")
-        if data["inactive_count"] > 0:
-            notes.append(f"{data['inactive_count']:,} with no recent recorded reports ({int(lookback)}d)")
-        if quality_info["last_day_is_partial"] and quality_info["max_date"] is not None:
-            last_dt_str = f"{format_date_label(quality_info['max_date'])} {quality_info['max_date'].strftime('%H:%M')}"
-            notes.append(
-                f"partial final day included in {int(lookback)}d count "
-                f"({last_dt_str}, {quality_info['last_day_count']:,} rows; excluded from monthly trend)"
-            )
-        if quality_info["unknown_zone_rows"] > 0 or quality_info["bbmp_non_ward_rows"] > 0:
-            notes.append(
-                f"includes {quality_info['unknown_zone_rows']:,} 'unknown' and "
-                f"{quality_info['bbmp_non_ward_rows']:,} 'bbmp ho / non ward' rows"
-            )
-    if notes:
-        st.caption("Data notes: " + " · ".join(notes) + ".")
-
-    # Exactly three minimal KPIs
     render_minimal_kpi_row(kpis)
-
-    # Primary visualization: monthly complaint trend for selected ward; Top 10 ranking for citywide
-    trend_res = None
-    if h_info is not None:
-        is_merged_ward = bool(not h_info.get("not_found") and h_info.get("is_merged"))
-        section_title = "COMBINED MONTHLY COMPLAINT TREND" if is_merged_ward else "MONTHLY COMPLAINT TREND"
-        st.html(f'<div class="ca-section-label">{section_title}</div>')
-        with st.container(border=True):
-            trend_res = _build_ward_monthly_trend(
-                df=df,
-                ward_name=h_info["ward_name"],
-                selected_category=category,
-                max_months=6,
-            )
-            st.markdown(f"**{trend_res['headline']}**")
-            if is_merged_ward:
-                z_names = ", ".join(z.title() for z in h_info["zones_list"])
-                st.caption(
-                    f"⚠ Combined across {h_info['zone_count']} zones ({z_names}) — "
-                    "not zone-specific."
-                )
-
-            trend_fig = _build_monthly_trend_chart(trend_res, is_merged=is_merged_ward)
-            if trend_fig is not None:
-                render_chart_or_empty(trend_fig, empty_title="Monthly trend unavailable", height_px=265)
-            else:
-                excl_note = ""
-                if trend_res["excluded_months"]:
-                    excl_note = f" Excluded partial month(s): {', '.join(trend_res['excluded_months'])}."
-                render_simple_empty_state(
-                    f"Not enough complete calendar months to display a monthly trend.{excl_note}"
-                )
-
-            if trend_res.get("detail_caption"):
-                st.caption(trend_res["detail_caption"].rstrip(".") + ".")
-            short_notes = []
-            if trend_res["months_shown"]:
-                short_notes.append(
-                    f"Months shown: {trend_res['months_shown'][0]} to {trend_res['months_shown'][-1]}"
-                )
-            if trend_res["excluded_months"]:
-                short_notes.append(
-                    f"Partial excluded: {', '.join(trend_res['excluded_months'])}"
-                )
-            if trend_res["missing_months"]:
-                short_notes.append(
-                    f"Missing kept blank: {', '.join(trend_res['missing_months'])}"
-                )
-            if trend_res["has_decline"] or int(h_info.get("recent_complaints", 0)) == 0:
-                short_notes.append(
-                    "Lower counts may reflect reporting changes, not confirmed improvement"
-                )
-            if short_notes:
-                st.caption(" · ".join(short_notes) + ".")
+    if data["population_size"] == 0:
+        render_simple_empty_state("No complaints matched the selected historical category scope.")
+    elif data["all_scores_zero"]:
+        render_simple_empty_state("All 4 synthetic demo wards have identical counts, so relative scores are all 0.0.")
+    elif not data["can_compare"]:
+        render_simple_empty_state("At least 2 wards with complaints are needed to show a relative ranking.")
     else:
-        st.html('<div class="ca-section-label">TOP 10 WARD LABELS</div>')
-        with st.container(border=True):
-            if data["population_size"] == 0:
-                render_simple_empty_state(
-                    "No complaints matched the selected category scope. Open Filters to reset."
-                )
-            elif data["all_scores_zero"]:
-                render_simple_empty_state(
-                    "All 4 synthetic demo wards have identical complaint counts, so relative scores are all 0.0."
-                )
-            elif not data["can_compare"]:
-                render_simple_empty_state(
-                    "At least 2 wards with complaints are needed to show a relative ranking (single-ward fallback 50.0 is hidden)."
-                )
-            else:
-                top10_res = _build_citywide_top10_ranking_chart(
-                    table_df=data["table_df"],
-                    lookback_days=int(lookback),
-                )
-                st.markdown(f"**{top10_res['headline']}**")
-                render_chart_or_empty(top10_res["fig"], empty_title="Relative ranking unavailable", height_px=320)
-                chart_notes = []
-                if top10_res["merged_count"] > 0:
-                    chart_notes.append("* Combined across multiple zones; not a zone-specific ranking")
-                if top10_res["inactive_count"] > 0:
-                    chart_notes.append(
-                        "Grey bars had no recent reports (may reflect reporting or administrative changes, not resolution)"
-                    )
-                if chart_notes:
-                    st.caption(" · ".join(chart_notes) + ".")
-
-    # One compact evidence-based recommended action BEFORE guided navigation
-    exec_rec = _build_exec_hotspot_recommended_action(
-        data=data,
-        trend_res=trend_res,
-        is_demo=is_demo,
+        top10_res = _build_citywide_top10_ranking_chart(table_df=data["table_df"], lookback_days=int(lookback))
+        st.markdown(f"**{top10_res['headline']}**")
+        render_chart_or_empty(top10_res["fig"], empty_title="Relative ranking unavailable", height_px=300)
+    render_data_table(
+        data["table_df"],
+        empty_title="No ward pressure scores computed",
+        empty_message="Broaden historical filters or load a grievance dataset to view scores.",
     )
-    if exec_rec["action"].startswith(("Gather sufficient", "Collect more")):
-        hs_rec_sev = "neutral"
-    elif exec_rec["action"].startswith(("Verify", "Monitor rising")):
-        hs_rec_sev = "caution"
-    else:
-        hs_rec_sev = "info"
-    render_recommended_action(
-        action=exec_rec["action"],
-        evidence=exec_rec["evidence"],
-        label=exec_rec["label"],
-        severity=hs_rec_sev,
-    )
-
-    # Guided navigation BEFORE the three flat collapsed expanders
-    render_investigation_transition("hotspot_risk")
-
-    # Three flat collapsed Executive expanders
-    table_df = data["table_df"]
-    with st.expander("Explore ward pressure scores", expanded=False):
-        # When a ward is selected, keep the historical pressure ranking chart here.
-        if h_info is not None:
-            if data["population_size"] == 0:
-                render_simple_empty_state("No complaints matched the selected category scope.")
-            elif data["all_scores_zero"]:
-                render_simple_empty_state(
-                    "All 4 synthetic demo wards have identical counts, so relative scores are all 0.0."
-                )
-            elif not data["can_compare"]:
-                render_simple_empty_state(
-                    "At least 2 wards are needed to show a relative ranking (single-ward fallback 50.0 is hidden)."
-                )
-            else:
-                rank_fig = build_horizontal_bar_chart(
-                    data["ward_rank_df"],
-                    label_col="Ward Label",
-                    value_col="Pressure Score",
-                    bar_color=THEME["risk_moderate"],
-                    height=280,
-                    x_title="Historical Complaint Pressure Score (0–100)",
-                )
-                render_chart_or_empty(rank_fig, empty_title="Relative ranking unavailable")
-                if not h_info.get("not_found"):
-                    st.caption(
-                        f"★ marks **{h_info['ward_name'].title()}** against the top 12 ward labels "
-                        f"(0–100 relative historical volume scale)."
-                    )
-        if quality_info["dup_ward_count"] > 0 and not (is_demo and data["all_scores_zero"]):
-            st.caption(
-                "Rows with `Zones = N zones (merged)` combine multiple zones under one `Ward Name`, "
-                "so `Zone-Specific Rank` shows `Merged`."
-            )
-        render_data_table(
-            table_df,
-            empty_title="No ward pressure scores computed",
-            empty_message="Broaden filters or load a grievance dataset to view scores.",
-        )
-
-    with st.expander("Explore pressure distribution", expanded=False):
-        if data["all_scores_zero"] or not data["can_compare"]:
-            render_simple_empty_state(
-                "Pressure tier distribution is unavailable for the current selection."
-            )
-        else:
-            dist_fig = build_bar_chart(
-                data["tier_dist_df"],
-                x_col="Pressure Tier",
-                y_col="Ward Count",
-                color_col="Pressure Tier",
-                color_map={
-                    "High (≥70)": THEME["risk_critical"],
-                    "Moderate (40–69.9)": THEME["risk_moderate"],
-                    "Low (<40)": THEME["risk_low"],
-                },
-                height=260,
-                x_title="Pressure Tier",
-                y_title="Number of Ward Labels",
-            )
-            render_chart_or_empty(dist_fig, empty_title="Tier distribution unavailable")
-            st.caption(
-                f"High (≥70): {data['high_count']:,} · Moderate (40–69.9): "
-                f"{data['moderate_count']:,} · Low (<40): {data['low_count']:,}."
-            )
-
-    with st.expander("How is pressure calculated?", expanded=False):
-        st.markdown(
-            "- **Formula:** MinMax scaling across all ward labels in the selected category scope: "
-            "**40% total complaints + 40% recent complaints** (last N days) **+ 20% recent share**.\n"
-            "- **Full-population comparison:** Scores are always calculated across all wards before "
-            "highlighting a selected ward. The single-ward fallback (`50.0`) is never displayed as meaningful.\n"
-            "- **Merged wards:** The backend currently groups by `Ward Name` alone without `Zone Name`, "
-            "so exact zone-specific ranks are unavailable for merged names.\n"
-            "- **Limitations:** Measures relative historical complaint volume only—not neglect, "
-            "service failure, or future risk. Inactive legacy wards can stay elevated from old total "
-            "volume, and newly split wards can be boosted by high recent share.\n\n"
-            "Switch to **Analyst View** for full explanations and data-quality diagnostics."
-        )
 
 
 def render(df=None) -> None:
@@ -1629,16 +2089,44 @@ def _render_analyst_hotspot(df=None) -> None:
 
     # 1. Title & concise honest purpose
     render_page_header(
-        "Historical Complaint Pressure",
-        "Shows relative historical complaint volume per ward label. This is not a measure of neglect or a future forecast.",
+        spec.title,
+        "Simulate all-category next-week ward complaints with the saved Ridge(alpha=10) model, plus separate historical complaint pressure analysis.",
         status_tag=tag_label,
         module_num=spec.module_num,
         icon_key=spec.icon_key,
     )
 
-    # Compact single forecasting disclosure
+    fc_ctx = _render_forecast_workspace(df=df, is_demo=is_demo, executive_mode=False)
+    if fc_ctx.get("has_forecast"):
+        pred_df = fc_ctx["pred_df"]
+        with st.expander(f"All Forecast Locations ({len(pred_df):,})", expanded=False):
+            full_table = pd.DataFrame(
+                {
+                    "Zone": pred_df[config.COL_ZONE].astype(str),
+                    "Ward": pred_df[config.COL_WARD].astype(str),
+                    "Eligible": pred_df["eligible"],
+                    "Prior 8 Wks": pred_df["prior_8wk_available"],
+                    "Prev 4-Wk Avg": pred_df["rolling_mean_4"].round(2),
+                    "Predicted": pred_df["predicted_complaints"].round(2),
+                    "Abs Change": pred_df["abs_change"].round(2),
+                    "Growth": [
+                        _format_growth_value(r["pct_growth"], bool(r["from_zero_baseline"]))
+                        if bool(r["eligible"])
+                        else "—"
+                        for _, r in pred_df.iterrows()
+                    ],
+                    "Category": pred_df["category"].astype(str),
+                    "Flags": pred_df["limitation_flags"].astype(str),
+                }
+            )
+            render_data_table(full_table, empty_title="No forecast records available")
+    _render_model_performance_expander(fc_ctx.get("metadata", {}))
+
+    st.divider()
+    st.markdown("### Historical Complaint Pressure Analysis *(Separate from ML Forecast)*")
     st.caption(
-        "Forecasting is not connected. Scores reflect historical complaint volume only."
+        "The controls below apply ONLY to historical complaint pressure scores (`compute_ward_neglect_scores`). "
+        "They do not filter or retrain the all-category ML forecast above."
     )
 
     if not is_live:
@@ -1903,7 +2391,7 @@ def _render_analyst_hotspot(df=None) -> None:
         methodology_points=[
             "`Historical Complaint Pressure Score` is calculated in `src/hotspot_predictor.py` using MinMax scaling: 40% total complaints, 40% recent complaints (last N days), and 20% recent share.",
             "Scores are always computed across all wards in the selected category scope before highlighting a selected or investigated ward.",
-            "No ML forecasting model is currently connected to this page (`notebooks/hotspot_predictor.ipynb` is prepared through Phase 3 Feature Engineering).",
+            "Saved ML forecasting uses the exported `Ridge(alpha=10)` pipeline in `models/hotspot_ridge_pipeline.joblib` on all-category weekly totals (never retrained on request).",
         ],
         limitations=[
             "Scores measure relative historical complaint volume only—not neglect, resolution quality, backlog severity, or future demand.",

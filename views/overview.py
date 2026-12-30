@@ -194,7 +194,7 @@ def _build_live_overview(df: pd.DataFrame) -> Dict[str, Any]:
         {
             "label": "Audit Review Rate",
             "value": f"{audit_summary['flag_rate_pct']:.1f}%",
-            "caption": f"{int(audit_summary['flagged_records']):,} closures flagged for review",
+            "caption": f"{int(audit_summary['flagged_records']):,} records flagged for review",
             "badge": "Percent",
             "severity": "moderate" if audit_summary["flag_rate_pct"] >= 10 else "low",
         },
@@ -973,7 +973,11 @@ def _render_analyst_overview(df: Optional[pd.DataFrame], is_demo: bool) -> None:
                     if not config.WARD_GEOJSON_PATH.exists()
                     else "Ward boundary GeoJSON is available. Open the GIS Map page to inspect ward overlays."
                 ),
-                integration_hint=f"Expected path: {config.WARD_GEOJSON_PATH.relative_to(config.BASE_DIR)}",
+                integration_hint=(
+                    f"Expected path: {config.WARD_GEOJSON_PATH.relative_to(config.BASE_DIR)}"
+                    if not config.WARD_GEOJSON_PATH.exists()
+                    else f"Connected file: {config.WARD_GEOJSON_PATH.relative_to(config.BASE_DIR)}"
+                ),
                 min_height_px=210,
             )
             render_chart_explanation(

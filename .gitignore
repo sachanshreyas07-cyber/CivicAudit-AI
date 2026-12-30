@@ -16,8 +16,13 @@ htmlcov/
 # Jupyter Notebook
 .ipynb_checkpoints/
 
-# Streamlit local secrets
+# Streamlit local secrets & environment files
 .streamlit/secrets.toml
+.env
+*.env
+
+# Local agent runtime artifacts
+.github/modernize/
 
 # Large datasets & generated data (keep .gitkeep)
 data/raw/*

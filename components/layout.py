@@ -352,7 +352,7 @@ INVESTIGATION_STAGES: List[tuple] = [
     ("chronic_loop", "Find"),
     ("resolution_audit", "Verify"),
     ("lead_lag", "Connect"),
-    ("hotspot_risk", "Assess"),
+    ("hotspot_risk", "Predict"),
     ("resource_optimizer", "Act"),
 ]
 
@@ -487,10 +487,12 @@ def apply_investigation_filters_for_page(page_key: str, ctx: dict, df=None) -> N
         if category:
             st.session_state["ll_primary"] = _match_df_value(df, COL_CATEGORY, category)
     elif page_key == "hotspot_risk":
-        # Intentionally keep whole-city ward-level scope so relative MinMax scores compare
-        # all wards fairly (filtering to 1 ward collapses neglect_score to 50.0).
+        # Keep citywide scope for fair comparisons and reset forecast selectors so active
+        # investigation context highlights the matching Zone+Ward without narrowing the model.
         st.session_state["hs_ward"] = "All Wards"
         st.session_state["hs_category"] = "All Categories"
+        st.session_state["hs_fc_zone"] = "All Zones"
+        st.session_state["hs_fc_ward"] = "All Wards"
     elif page_key == "resource_optimizer":
         # Intentionally preserve competing zones/wards/categories for fair crew allocation.
         st.session_state["opt_zone"] = "All Zones"
@@ -623,7 +625,7 @@ def render_investigation_progress(
     visited_stages: Optional[List[str]] = None,
     show_on_home: bool = False,
 ) -> None:
-    """Render compact Find -> Verify -> Connect -> Assess -> Act step progress.
+    """Render compact Find -> Verify -> Connect -> Predict -> Act step progress.
 
     Only displays during active investigation stages unless show_on_home=True.
     Differentiates current, visited, and upcoming stages using session_state.
@@ -685,8 +687,8 @@ INVESTIGATION_TRANSITIONS = {
         "prev_page": "chronic_loop",
     },
     "lead_lag": {
-        "question": "How much complaint pressure does this ward face?",
-        "next_label": "Assess Ward Pressure →",
+        "question": "Which wards may see higher complaint demand next week?",
+        "next_label": "Predict Emerging Hotspots →",
         "next_page": "hotspot_risk",
         "prev_label": "← Previous",
         "prev_page": "resolution_audit",

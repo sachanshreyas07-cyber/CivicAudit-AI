@@ -15,7 +15,14 @@ from src.chronic_loop import (
     estimate_loop_waste,
     simulate_chronic_exposure,
 )
-from src.hotspot_predictor import compute_ward_neglect_scores
+from src.hotspot_predictor import (
+    classify_hotspot_row,
+    compute_safe_pct_growth,
+    compute_ward_neglect_scores,
+    load_hotspot_forecast_artifacts,
+    predict_next_week_hotspots,
+    prepare_next_week_features,
+)
 from src.lead_lag import (
     analyze_differenced_correlation,
     build_daily_category_counts,
@@ -73,6 +80,7 @@ from views.hotspot_view import (
     _build_exec_hotspot_recommended_action,
     _build_ward_monthly_trend,
     _compute_live_hotspot,
+    _dataset_cache_signature,
     _inspect_location_quality,
 )
 from views.lead_lag_view import (
@@ -2022,6 +2030,198 @@ class TestCivicAuditModules(unittest.TestCase):
 
         # No-feature GeoJSON returns None map cleanly.
         self.assertIsNone(_build_folium_map({"type": "FeatureCollection", "features": []}, "Recorded Complaints"))
+
+    def _make_weekly_forecast_df(self) -> pd.DataFrame:
+        """Build a small deterministic multi-week dataset for hotspot backend tests."""
+        # Include 1 extra leading incomplete week (2026-09-28) dropped by Phase 2 rules,
+        # plus 8 full prior weeks: 2026-10-05 .. 2026-11-23.
+        weeks = pd.date_range("2026-10-05", periods=8, freq="7D")
+        counts_ind = [10, 12, 8, 14, 10, 12, 14, 16]  # east | indiranagar (duplicate name)
+        counts_south = [4, 4, 4, 4, 4, 4, 4, 4]        # south | indiranagar (duplicate name)
+        rows = []
+        cid = 1
+
+        # Leading week (dropped as first incomplete week)
+        rows.append(self._make_optimizer_row("east", "indiranagar", "roads", "closed", "2026-09-29"))
+
+        for wk, c_east, c_south in zip(weeks, counts_ind, counts_south):
+            for _ in range(c_east):
+                r = self._make_optimizer_row("east", "indiranagar", "roads", "closed", wk.strftime("%Y-%m-%d"))
+                r[config.COL_COMPLAINT_ID] = str(cid); cid += 1
+                rows.append(r)
+            for _ in range(c_south):
+                r = self._make_optimizer_row("south", "indiranagar", "roads", "closed", wk.strftime("%Y-%m-%d"))
+                r[config.COL_COMPLAINT_ID] = str(cid); cid += 1
+                rows.append(r)
+
+        # Short-history ward (only last 3 weeks active -> Insufficient History)
+        for wk in weeks[-3:]:
+            r = self._make_optimizer_row("new_zone", "new_ward", "waste", "registered", wk.strftime("%Y-%m-%d"))
+            r[config.COL_COMPLAINT_ID] = str(cid); cid += 1
+            rows.append(r)
+
+        # Excluded HQ row
+        rows.append(self._make_optimizer_row("bbmp ho", "non ward", "roads", "closed", "2026-11-23"))
+        return pd.DataFrame(rows)
+
+    def test_hotspot_backend_feature_parity_and_leakage(self) -> None:
+        """Prior-only features match manual math, preserve Zone+Ward, and block target-week leakage."""
+        df = self._make_weekly_forecast_df()
+        meta = {
+            "forecast_week": "2026-11-30",
+            "min_week": "2026-10-05",
+            "original_train_zones": ["east", "south"],
+            "train_val_locations": ["east | indiranagar", "south | indiranagar"],
+        }
+        feats_df, status_df, info = prepare_next_week_features(df, meta)
+
+        self.assertEqual(info["total_locations"], 3)
+        self.assertEqual(info["eligible_locations"], 2)
+        self.assertEqual(info["insufficient_history_locations"], 1)
+
+        # Exact Zone+Ward kept separate (east | indiranagar vs south | indiranagar)
+        east_row = feats_df[feats_df["location_id"] == "east | indiranagar"].iloc[0]
+        self.assertEqual(east_row["lag_1"], 16.0)
+        self.assertEqual(east_row["lag_2"], 14.0)
+        self.assertEqual(east_row["lag_3"], 12.0)
+        self.assertEqual(east_row["lag_4"], 10.0)
+        self.assertAlmostEqual(east_row["rolling_mean_4"], 13.0)
+        self.assertAlmostEqual(east_row["rolling_mean_8"], 12.0)
+        self.assertAlmostEqual(east_row["weekly_change"], 2.0)
+        self.assertAlmostEqual(east_row["weekly_pct_growth"], (16.0 - 14.0) / 14.0 * 100.0)
+        self.assertAlmostEqual(east_row["recent_2wk_minus_prev_2wk"], 4.0)
+        self.assertEqual(east_row["time_index"], 8)
+
+        # Unseen zone & new location flagged properly on short-history ward
+        new_st = status_df[status_df["location_id"] == "new_zone | new_ward"].iloc[0]
+        self.assertFalse(bool(new_st["eligible"]))
+        self.assertEqual(int(new_st["prior_8wk_available"]), 3)
+        self.assertTrue(bool(new_st["is_new_zone"]))
+        self.assertTrue(bool(new_st["is_new_location"]))
+
+        # Leakage test: adding huge complaints in target week (2026-11-30) and future week (2026-12-07)
+        # MUST NOT change eligibility or a single feature value.
+        extra_rows = []
+        for k in range(50):
+            r = self._make_optimizer_row("east", "indiranagar", "roads", "registered", "2026-11-30")
+            r[config.COL_COMPLAINT_ID] = f"FUT-{k}"
+            extra_rows.append(r)
+        for k in range(10):
+            r = self._make_optimizer_row("new_zone", "new_ward", "roads", "registered", "2026-11-30")
+            r[config.COL_COMPLAINT_ID] = f"FUT-N-{k}"
+            extra_rows.append(r)
+        df_with_future = pd.concat([df, pd.DataFrame(extra_rows)], ignore_index=True)
+
+        feats_after, status_after, info_after = prepare_next_week_features(df_with_future, meta)
+        self.assertEqual(info_after, info)
+        pd.testing.assert_frame_equal(feats_df, feats_after)
+        pd.testing.assert_frame_equal(status_df, status_after)
+
+    def test_hotspot_classification_and_zero_baseline_rules(self) -> None:
+        """Classification avoids mislabeling normal/high-volume upticks as Small-volume Increase."""
+        th = {
+            "low_volume_threshold": 5.0,
+            "high_demand_threshold": 36.0,
+            "abs_increase_threshold": 6.0,
+            "pct_growth_threshold": 50.0,
+        }
+        # Zero baseline helpers
+        self.assertEqual(compute_safe_pct_growth(0.0, 0.0), (0.0, False))
+        self.assertEqual(compute_safe_pct_growth(4.0, 0.0), (None, True))
+        self.assertEqual(compute_safe_pct_growth(15.0, 10.0), (50.0, False))
+
+        # Insufficient history
+        self.assertEqual(classify_hotspot_row({"eligible": False}, th), "Insufficient History")
+        # Emerging Hotspot (requires BOTH abs >= 6 and pct >= 50)
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 10.0, "predicted_complaints": 16.0, "abs_change": 6.0, "pct_growth": 60.0, "from_zero_baseline": False}, th),
+            "Emerging Hotspot",
+        )
+        # High abs (+8) but low pct (+20%) on busy ward -> Persistent High Demand (NOT Emerging Hotspot or Small-volume!)
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 40.0, "predicted_complaints": 48.0, "abs_change": 8.0, "pct_growth": 20.0, "from_zero_baseline": False}, th),
+            "Persistent High Demand",
+        )
+        # Minor positive uptick on medium-volume ward (rm4=12 -> pred=14) -> Stable (NOT Small-volume Increase!)
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 12.0, "predicted_complaints": 14.0, "abs_change": 2.0, "pct_growth": 16.67, "from_zero_baseline": False}, th),
+            "Stable",
+        )
+        # Genuine low-volume uptick (rm4=3 < 5, pred=4.5) -> Small-volume Increase
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 3.0, "predicted_complaints": 4.5, "abs_change": 1.5, "pct_growth": 50.0, "from_zero_baseline": False}, th),
+            "Small-volume Increase",
+        )
+        # Zero baseline jump to >= 6 -> Emerging Hotspot; jump to 2 -> Small-volume Increase; 0->0 -> Stable
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 0.0, "predicted_complaints": 6.0, "abs_change": 6.0, "pct_growth": None, "from_zero_baseline": True}, th),
+            "Emerging Hotspot",
+        )
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 0.0, "predicted_complaints": 2.0, "abs_change": 2.0, "pct_growth": None, "from_zero_baseline": True}, th),
+            "Small-volume Increase",
+        )
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 0.0, "predicted_complaints": 0.0, "abs_change": 0.0, "pct_growth": 0.0, "from_zero_baseline": False}, th),
+            "Stable",
+        )
+        # Declining
+        self.assertEqual(
+            classify_hotspot_row({"eligible": True, "rolling_mean_4": 12.0, "predicted_complaints": 5.0, "abs_change": -7.0, "pct_growth": -58.33, "from_zero_baseline": False}, th),
+            "Declining",
+        )
+
+    def test_hotspot_missing_artifacts_and_saved_prediction_smoke(self) -> None:
+        """Missing/corrupt artifacts fail clearly, and exported Ridge model predicts without retraining."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            with self.assertRaises(FileNotFoundError):
+                load_hotspot_forecast_artifacts(tmp / "missing.joblib", tmp / "missing.json")
+
+            fake_model = tmp / "fake.joblib"
+            fake_model.write_bytes(b"placeholder")
+            bad_meta = tmp / "bad.json"
+            bad_meta.write_text('{"only_one_key": 1}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_hotspot_forecast_artifacts(fake_model, bad_meta)
+
+        # Smoke test real exported artifacts (handles unseen zones safely)
+        pipe, meta = load_hotspot_forecast_artifacts()
+        self.assertEqual(meta["model_name"], "Ridge (alpha=10)")
+        self.assertTrue(meta["all_category_only"])
+        self.assertIsNotNone(pipe)
+
+        df = self._make_weekly_forecast_df()
+        # Give new_zone 8 weeks so unseen zone passes straight through OneHotEncoder(handle_unknown='ignore')
+        extra_wk = pd.date_range("2026-10-05", periods=5, freq="7D")
+        extra = []
+        for idx, wk in enumerate(extra_wk):
+            r = self._make_optimizer_row("new_zone", "new_ward", "waste", "registered", wk.strftime("%Y-%m-%d"))
+            r[config.COL_COMPLAINT_ID] = f"UZ-{idx}"
+            extra.append(r)
+        df_unseen = pd.concat([df, pd.DataFrame(extra)], ignore_index=True)
+
+        result = predict_next_week_hotspots(df_unseen)
+        pdf = result["predictions_df"]
+        self.assertEqual(len(pdf), 3)
+        self.assertTrue(pdf["eligible"].all())
+        self.assertTrue((pdf["predicted_complaints"] >= 0.0).all())
+        unseen_row = pdf[pdf["location_id"] == "new_zone | new_ward"].iloc[0]
+        self.assertIn("New GBA zone", unseen_row["limitation_flags"])
+        self.assertTrue(result["summary"]["all_category_only"])
+
+    def test_hotspot_forecast_cache_signature_invalidation(self) -> None:
+        """Cache signature changes when dataset contents change even with identical row count and dates."""
+        df_a = pd.DataFrame([
+            {config.COL_ZONE: "east", config.COL_WARD: "w1", config.COL_CREATED_AT: pd.Timestamp("2026-10-05")},
+            {config.COL_ZONE: "east", config.COL_WARD: "w2", config.COL_CREATED_AT: pd.Timestamp("2026-11-23")},
+        ])
+        df_b = pd.DataFrame([
+            {config.COL_ZONE: "east", config.COL_WARD: "w1", config.COL_CREATED_AT: pd.Timestamp("2026-10-05")},
+            {config.COL_ZONE: "south", config.COL_WARD: "w3", config.COL_CREATED_AT: pd.Timestamp("2026-11-23")},
+        ])
+        self.assertEqual(_dataset_cache_signature(df_a), _dataset_cache_signature(df_a.copy()))
+        self.assertNotEqual(_dataset_cache_signature(df_a), _dataset_cache_signature(df_b))
 
 
 if __name__ == "__main__":

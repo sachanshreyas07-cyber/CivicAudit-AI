@@ -1407,7 +1407,7 @@ def _render_executive_optimizer(df=None) -> None:
         st.caption(
             "Simulated suggestions only — not actual deployment or proven waste reduction. "
             "Backlog age is days since complaint filing. "
-            "Ref date uses the last complete dataset day (unlike Assess, which includes the partial final day)."
+            "Ref date uses the last complete dataset day (unlike Predict's historical pressure section, which includes the partial final day)."
         )
         if is_demo:
             st.info(
